@@ -80,6 +80,13 @@ app.whenReady().then(async () => {
     await mp.js(`(() => { const s = document.createElement('style'); s.textContent = '#sprite-wrap, .msprite { animation: none !important; } #bubble { display:none !important; }'; document.head.appendChild(s); })()`);
     const mimg2 = await mp.shot(); const mpf = path.join(TMP, 'main.png'); fs.writeFileSync(mpf, mimg2.toPNG()); mp.win.destroy();
     magick([mpf, '-trim', '+repage', '-bordercolor', BG, '-border', '30', path.join(OUT, 'mainpet-hp.png')]); console.log('📸 mainpet-hp.png');
+    // 6) 세션 입력 폼 — main.js의 renderFormHtml로 가상 폼을 렌더(실제 폼 창과 같은 HTML)
+    const { harness } = require('./main-harness.cjs');
+    const demoForm = {"title": "코드 리뷰 결과 — 남은 문제 2건 처리 결정", "intro": "이번 변경분의 문제 1건은 수정했습니다. 남은 기존 문제 2건의 처리 방향을 정해 주세요.", "items": [{"id": "session", "kind": "issue", "heading": "로그인 세션이 만료돼도 화면이 그대로 남음", "summary": "세션이 만료되면 다음 요청이 401로 실패하는데, 화면은 로그인 상태로 남습니다.", "diagram": [{"label": "현재", "steps": ["요청", {"text": "401 무시", "tone": "bad", "note": "retry=false"}, {"text": "빈 화면", "tone": "bad"}]}, {"label": "수정 후", "steps": ["요청", "refreshToken", {"text": "다시 요청", "tone": "good", "note": "실패하면 로그인 화면"}]}], "detail": "`fetchWithAuth`가 401을 받으면 오류만 기록하고 끝냅니다.\n이번 변경 이전부터 있던 문제입니다.", "table": {"columns": ["화면", "401 처리", "영향"], "rows": [["목록", "무시", "빈 목록"], ["설정", "로그인으로 이동", "없음"]]}, "proposal": "모든 화면에서 401이면 `refreshToken`을 한 번 시도한 뒤 다시 요청합니다.\n테스트 1건을 추가합니다.", "input": {"type": "radio", "label": "처리", "options": ["지금 같이 수정 (모든 화면 공통 처리)", "이번 범위에서 제외 (별도 티켓)"], "default": "지금 같이 수정 (모든 화면 공통 처리)"}}, {"id": "cache", "kind": "issue", "heading": "설정을 바꿔도 이전 값이 캐시에 남을 가능성", "summary": "설정을 저장해도 캐시를 비우지 않아 새로고침 전까지 옛 값이 보입니다.", "diagram": ["저장", "캐시 확인", {"text": "옛 값 반환", "tone": "warn"}, {"text": "새로고침 전까지 유지", "tone": "bad"}], "proposal": "저장 직후 그 키의 캐시를 지웁니다(DEBUG 로그).", "input": {"type": "radio", "label": "처리", "options": ["지금 같이 수정 (저장 때 캐시 비우기)", "이번 범위에서 제외, 기록만"]}}]};
+    const formHtml = path.join(TMP, 'form.html'); fs.writeFileSync(formHtml, harness().context.renderFormHtml(demoForm, { id: 'demo' }));
+    const fw = new BrowserWindow({ width: 1240, height: 1000, show: false, webPreferences: { preload: path.join(__dirname, 'ui-preload.cjs'), contextIsolation: true } });
+    await fw.loadFile(formHtml); await sleep(500);
+    fs.writeFileSync(path.join(OUT, 'form.png'), (await fw.webContents.capturePage()).toPNG()); fw.destroy(); console.log('📸 form.png');
     app.exit(0);
   } catch (e) { console.error('SHOT_FAIL', e.stack || e.message); app.exit(1); }
 });
