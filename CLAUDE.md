@@ -64,6 +64,8 @@ git log --format=%B | grep -iE "회사명|사내프로젝트명"   # 커밋 메�
    훅 매칭(sessionId)도 이 디렉토리에서 찾으므로 인코딩이 틀리면 (위 cwd 폴백이 없던 시절) 훅까지 통째로 실패함
 3. **CPU 폴백**: 누적 CPU 시간 증가 여부 (렌더러 `sessionState`)
 
+**⭐ 판정 우선순위(`lib/petwins.js decideSessionState`, 2026-10 정리)**: ① 최근 훅(30분 이내, waiting 구분) → ② **세션 등록 파일 `status`(busy|idle)** → ③ 오래된 훅이라도 `idle`이면 쉬는 중 → ④ 트랜스크립트 → ⑤ CPU 폴백. 실측: 훅 기록이 2시간 전 idle이라 무시되고 트랜스크립트도 못 찾은 세션이, 쉬는 동안의 미세한 CPU 사용(0.7%)으로 '작업 중'에 고착됐다. 테스트 `test/state.test.cjs`.
+
 **⭐ 세션 등록 파일(`~/.claude/sessions/<pid>.json`) = 1차 소스(`readSessionRegistry`/`mergeRegistry`)**: pid·sessionId·cwd·name·kind(interactive|bg)·status·messagingSocketPath·parkedJobId/jobId. 실측(2026-09 데몬): 사용자가 세션을 **백그라운드 잡으로 파킹**하면 터미널 프로세스(interactive)는 `parkedJobId`만 남는 껍데기가 되고, 실제 세션은 pty 호스트 아래 **`~/.local/share/claude/versions/<ver> --session-id <sid> --fork-session --resume …`**(kind `bg`, `jobId`)로 돈다 → 실행 파일 이름이 'claude'가 아니라 ps 필터가 놓쳤고(펫 없음), `injectBySessionId`가 pid를 못 찾아 **폼 배달 실패**("폼 전송 못 받았어?"). 처리: 등록된 pid는 실행 파일 이름과 무관하게 세션으로 추가, 껍데기는 잡이 살아있으면 제거(한 세션 한 펫), 등록 sessionId가 있으면 트랜스크립트 행을 정확히 집고 나머지만 위치 휴리스틱. `versions/<ver>` 바이너리도 ps 필터에 추가. 테스트 `test/procs.test.cjs`.
 
 **프로세스 필터 제외(`isInternalClaudeHelper`)**: Claude Code 데몬 도입(2026-09) 후 `claude daemon run …`·`claude bg-pty-host --bg-pty-host /tmp/cc-daemon-<uid>/<id>/spare/….pty.sock`·`claude bg-spare …`·`ClaudeCode.app/…/claude --bg-pty-host …`가 실행 파일 이름 'claude'로 필터를 통과해 cwd `/private/tmp/cc-daemon-…/spare` → **"spare" 펫이 여러 마리** 뜬 실측 버그. 인자(`daemon|bg-pty-host|bg-spare|--bg-*|--spawned-by`) 또는 cwd(`/tmp/cc-daemon-`)로 제외. 판정은 첫 토큰 이후 인자만 검사(프롬프트 텍스트 오탐 방지). 테스트 `test/procs.test.cjs`. 추가(2026-09 실측): ① `claude agents`(에이전트 목록 화면) 등 **세션이 아닌 하위 명령**을 첫 인자로 제외(`NON_SESSION_SUBCOMMANDS`) — 안 하면 목록 화면이 cwd 이름 펫으로 뜸. ② `bg-spare`가 **세션 등록 파일에도 올라오므로** `mergeRegistry`에서도 `isInternalClaudeHelper`로 거른다(등록 pid는 실행 파일 이름과 무관하게 추가하는 규칙 때문에 필터를 우회했음).
@@ -190,6 +192,7 @@ git log --format=%B | grep -iE "회사명|사내프로젝트명"   # 커밋 메�
 - **표시/제출**: 클릭 → `open-form(id)` IPC가 JSON을 **앱이 HTML로 렌더**(`renderFormHtml`, 내용은 escape → XSS 안전)해 공용 폴더에 `<id>.html` 저장 후 폼 창 로드. cwd·id는 HTML에 직접 박음(CTX).
   [전송] → `submit-form(id)` IPC 라우팅 우선순위: ① 폼의 `sessionName` → 그 이름으로 크로스세션 relay(정확+터미널 표시) ② 폼의 `sessionId` → 헤드리스 `claude -p -r <sid>`(정확, 터미널 X) ③ 구버전 → cwd로 `resolvePeerName` relay/헤드리스 폴백. claude 실행 cwd는 폼의 `cwd` 필드. 완료 시 공용 폴더 `done/`으로 이동(+`.answer.json`).
 - **폼 디자인(가독성)**: 문서형 밝은 테마 + 창 1240×min(1000, 작업 영역)·가운데, 폭 980px 이상이면 카드가 2단(왼쪽 `.cmain` = 흐름도·설명·표·제안, 오른쪽 `.ask` = 선택지, sticky)·좁으면 1단(사용자 선택: A 문서형 + C 2단, 2026-09). 요약(`summary`)·흐름도(`diagram`)·비교표(`table`)는 선택 필드 — 작성 지시문에서 적극 쓰라고 안내(글이 길다는 피드백). 카드 = 번호·종류 칩 → 제목 → 설명(`rich()`: escape 후 `코드`·**굵게**·빈 줄 문단만 허용) → 💡 제안 → 질문 라벨 + 선택지 카드(`.opt`, `:has(input:checked)` 강조, `input.default`에 '추천' 배지, 끝에 '✏️ 직접 입력' 선택지 = 값 `FORM_CUSTOM`) → 아래 텍스트 칸. 칸은 평소 '첨언(선택)' → 답 `{choice, note}`(선택대로 처리하되 참고), '직접 입력'을 고르면 칸 이름이 '직접 입력'으로 바뀌고 답 `{custom}`(비어 있으면 전송 차단). 첨언이 없으면 답은 선택값 그대로(하위 호환). `formatAnswers`가 세 경우를 구분해 문구화. 본문 서식(`rich`/`inline`): 백틱 코드는 먼저 떼어 두고 escape → camelCase·snake_case·`a.b` 체인·`key=value`·`fn()`은 자동 코드 글꼴(버전 번호 `v1.2.3`은 제외) → 줄바꿈 없는 110자 넘는 문단은 문장별 • 목록. 선택지 끝 괄호 부연은 `.osub` 작은 줄(값은 원문). 작성 지시문(`FORM_INSTR`)에도 '한 줄 한 요점·백틱' 가이드. ⚠️ `FORM_INSTR`는 JS 템플릿 문자열(HELPER_SRC) 안이라 백틱은 `\``로 이스케이프. ⌘↩ 전송. 답 수집은 `.card[data-id]`·`[data-t]`·`.fmanual` 구조에 의존하므로 마크업을 바꿀 때 유지할 것. README `form.png`는 `test/screenshots.cjs`가 가상 폼으로 생성.
+- **추가 요청 칸(2026-09)**: 모든 질문 카드 아래 `.extra-card`(점선) `#extra` 텍스트 칸 = 질문 외에 더 시킬 일. 답에 `__extra`로 담기고 `formatAnswers`가 맨 끝에 `■ 추가 요청` 절로 붙인다(비우면 생략). 초안 저장·복원 포함. ⚠️ 이 카드도 `.card`라, 질문 카드를 도는 코드는 전부 `main .card[data-id]`로 좁혔다(안 그러면 답에 `"undefined": null`이 끼었음).
 - **작업 취소 버튼**: 폼을 보니 그 작업 자체가 불필요했던 경우를 위해 footer에 **[작업 취소]**(빨강). 누르면 `submit-form`에 `{cancel:true}` → main이 답변 대신 `formatCancel(form)`(진행 중 작업 중단·대기 지시)을 **같은 라우팅으로 세션에 전달**. `done/`엔 `{__cancelled:true}`로 기록. footer는 [닫기](창만 닫음)·[작업 취소]·[전송하고 작업 진행] 3버튼.
 - **전송 후 자동 닫기**: `form-done`(code 0) 수신 시 성공 문구를 잠깐 보여준 뒤 **1.2초 후 폼 창 자동 close**(`sessionForm.cancel()`=close-form). 실패 시엔 닫지 않고 입력 보존(초안 localStorage 유지) + [다시 전송].
 - **SendMessage는 이름만 받고 session_id는 못 받는다**(도구 제약). 그래서 정확 배달 = 헤드리스(sid) 또는 "폼에 기록된 이름"으로 relay. 이 둘을 조합.
@@ -321,6 +324,8 @@ open "/Applications/Hoo.app"
 17. **폼 모드 기본 켜짐 + Hoo 1.0.1 (2026-09)** — 전체 기본값 `.default-on` + 폴더별 `.off`(가장 가까운 표시 우선), 첫 실행 때 켜기, 설정 탭 스위치, Codex 공용 기본값, Codex 훅 스크립트 시작 시 갱신(`codexHooks.refreshScript`, hooks.json은 안 건드림). 테스트는 실제 홈을 읽지 않게 임시 `HOME`으로 격리.
 
 18. **자동 업데이트·조용한 종료 방지 + Hoo 1.0.2 (2026-09)** — `lib/updater.js`(GitHub 최신 릴리스 확인 → 메인펫 알림 → 클릭 설치 → 식별자·버전·서명 확인 후 교체), 수명 기록 파일·`window-all-closed`에서 종료 안 함·죽은 렌더러 다시 불러오기, `claude agents` 등 세션 아닌 하위 명령과 등록 파일로 들어온 `bg-spare` 제외.
+
+19. **폼 추가 요청 칸·쉬는 세션 '작업 중' 고착 수정 + Hoo 1.0.3 (2026-10)** — 폼 맨 끝 `#extra`(`__extra` → `■ 추가 요청`), 상태 판정에 세션 등록 파일 `status` 우선·오래된 idle 훅 신뢰(`decideSessionState`).
 
 ## 테스트 방법
 

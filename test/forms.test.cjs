@@ -39,3 +39,13 @@ test('폼 요약·흐름도·비교표 렌더 + escape', () => {
  assert.equal((body.match(/<div class="flow">/g) || []).length, 3, 'two rows + one plain-array diagram');
  assert.match(body, /<table class="tbl">/);
 });
+test('폼 맨 끝 추가 요청 칸: 렌더되고, 적으면 답변 끝에 붙고, 비우면 안 붙는다', () => {
+ const h = harness();
+ const form = { title: 't', items: [{ id: 'a', heading: '질문 A', input: { type: 'approve' } }] };
+ const html = h.context.renderFormHtml(form, { id: 'x' });
+ assert.match(html, /<textarea id="extra"/);
+ const withExtra = h.context.formatAnswers(form, { a: '승인', __extra: '테스트도 돌려 주세요\n그리고 README도' });
+ assert.match(withExtra, /■ 추가 요청/);
+ assert.match(withExtra, /테스트도 돌려 주세요\n    그리고 README도/);
+ assert.ok(!/추가 요청/.test(h.context.formatAnswers(form, { a: '승인' })));
+});

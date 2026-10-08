@@ -1489,6 +1489,9 @@ function renderFormHtml(form, ctx) {
   .tbl{border-collapse:collapse;width:100%;font-size:14px}
   .tbl th,.tbl td{border-bottom:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
   .tbl th{font-size:12.5px;color:var(--muted);font-weight:700;background:var(--panel2)}
+  .extra-card{border:1.5px dashed var(--line2);box-shadow:none;background:var(--panel2)}
+  .k-extra{background:#e9f3ea;color:#2f6b36}
+  .extra-hint{margin:0 0 10px;color:var(--muted);font-size:14px}
   /* 선택 영역 */
   .ask{margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
   .flabel{font-size:15.5px;font-weight:700;color:var(--ink);margin:0 0 10px}
@@ -1532,7 +1535,14 @@ function renderFormHtml(form, ctx) {
 </style></head>
 <body>
   <header><div class="wrap"><h1>${escHtml(form.title || '세션 입력')}</h1><p>${escHtml(form.intro || '선택/입력 후 전송하면 이 세션이 이어서 작업합니다.')}</p></div></header>
-  <main id="form" class="wrap">${cards}</main>
+  <main id="form" class="wrap">${cards}
+    <section class="card extra-card">
+      <div class="chead"><span class="kind k-extra">추가 요청</span></div>
+      <h2>질문 외에 더 시킬 일이 있나요?</h2>
+      <p class="extra-hint">위 답과 함께 세션에 전달됩니다. 없으면 비워 두세요.</p>
+      <textarea id="extra" class="fin" rows="4" placeholder="예: 끝나면 테스트도 돌려 주세요 / README도 같이 고쳐 주세요"></textarea>
+    </section>
+  </main>
   <pre id="progress"></pre>
   <footer><div class="wrap">
     <button id="cancel">닫기</button>
@@ -1554,7 +1564,7 @@ function renderFormHtml(form, ctx) {
   // 최종 답변: 선택형이면 { choice, note } (첨언) 또는 { custom } (직접 입력). 첨언이 없으면 선택값 그대로
   function collect(){
     const ans = {};
-    document.querySelectorAll('main .card').forEach(card => {
+    document.querySelectorAll('main .card[data-id]').forEach(card => {
       const iid = card.dataset.id;
       const man = card.querySelector('.fmanual');
       const sel = fieldVal(card);
@@ -1565,6 +1575,7 @@ function renderFormHtml(form, ctx) {
         ans[iid] = rest && rest.length ? { choice: rest, custom: txt } : { custom: txt };
       } else ans[iid] = txt ? { choice: sel, note: txt } : sel;
     });
+    const ex = document.getElementById('extra'); if (ex && ex.value.trim()) ans.__extra = ex.value.trim(); // 질문 외 추가 요청
     return ans;
   }
   // 아래 칸 모드 전환: '직접 입력' 선택 → 이름·안내를 '직접 입력'으로, 아니면 '첨언'
@@ -1577,12 +1588,12 @@ function renderFormHtml(form, ctx) {
     ta.placeholder = custom ? '원하는 처리를 직접 적어 주세요' : '덧붙일 요청이나 주의사항이 있으면 적어 주세요';
     if (!custom) ta.classList.remove('need');
   }
-  function updateAll(){ document.querySelectorAll('main .card').forEach(updateManual); }
+  function updateAll(){ document.querySelectorAll('main .card[data-id]').forEach(updateManual); }
   document.addEventListener('change', (e) => { const card = e.target.closest && e.target.closest('.card'); if (!card) return; updateManual(card);
     if (e.target.value === CUSTOM && e.target.checked !== false) { const ta = card.querySelector('.fmanual'); if (ta) ta.focus(); } });
   // 직접 입력을 골랐는데 비어 있으면 전송을 막는다
   function missingCustom(){
-    for (const card of document.querySelectorAll('main .card')) {
+    for (const card of document.querySelectorAll('main .card[data-id]')) {
       const ta = card.querySelector('.fmanual');
       if (ta && isCustom(fieldVal(card)) && !ta.value.trim()) { ta.classList.add('need'); ta.focus(); ta.scrollIntoView({ block: 'center' }); return true; }
     }
@@ -1591,14 +1602,15 @@ function renderFormHtml(form, ctx) {
   // 초안 스냅샷: 선택값과 직접입력을 함께 저장/복원 (재열림·실패에도 안 날아감)
   function snapshot(){
     const s = {};
-    document.querySelectorAll('main .card').forEach(card => {
+    document.querySelectorAll('main .card[data-id]').forEach(card => {
       const man = card.querySelector('.fmanual');
       s[card.dataset.id] = { sel: fieldVal(card), man: man ? man.value : '' };
     });
+    const ex = document.getElementById('extra'); if (ex) s.__extra = ex.value;
     return s;
   }
   function restoreSnap(s){
-    document.querySelectorAll('main .card').forEach(card => {
+    document.querySelectorAll('main .card[data-id]').forEach(card => {
       const d = s[card.dataset.id]; if (!d) return;
       const el = card.querySelector('[data-t]');
       if (el) {
@@ -1609,6 +1621,7 @@ function renderFormHtml(form, ctx) {
       }
       const man = card.querySelector('.fmanual'); if (man) man.value = d.man || '';
     });
+    const ex = document.getElementById('extra'); if (ex && typeof s.__extra === 'string') ex.value = s.__extra;
   }
   try { const d = JSON.parse(localStorage.getItem(DKEY) || 'null'); if (d) restoreSnap(d); } catch (e) {}
   updateAll();
@@ -1697,6 +1710,12 @@ function formatAnswers(form, answers) {
       if (a.custom != null) lines.push(a.choice != null ? `  → 직접 입력(추가 항목): ${a.custom || '(비어 있음)'}` : `  → 사용자 응답(직접 입력 — 선택지 대신 이대로 처리): ${a.custom || '(비어 있음)'}`);
       if (a.note) lines.push(`  → 첨언(위 선택대로 처리하되 참고): ${a.note}`);
     } else lines.push(`  → 사용자 응답: ${show(a)}`);
+    lines.push('');
+  }
+  // 폼 맨 끝 '추가 요청' 칸: 질문 외에 사용자가 더 시킨 일
+  if (answers && typeof answers.__extra === 'string' && answers.__extra.trim()) {
+    lines.push('■ 추가 요청 (질문 외에 사용자가 더 시킨 일 — 위 결정과 함께 처리해주세요)');
+    lines.push('  → ' + answers.__extra.trim().replace(/\n/g, '\n    '));
     lines.push('');
   }
   return lines.join('\n');
