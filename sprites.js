@@ -166,6 +166,124 @@
     land: (t, dt) => { const g = motherFront({}); if (dt < 0.5) FX.dust(g, dt, MW, MH, 7, 22); return g; },
   };
 
+
+  // ── 서브펫 개성(액세서리) — 세션 이름으로 정해진다(2026-10, 사용자 요청) ──
+  // 같은 이름이면 언제 다시 떠도 같은 모습. 이름 끝의 중복 방지 꼬리(`-81` 같은 16진수 두 글자, ` (2)`)는 세션을 이어서 열면
+  // 새로 붙을 수 있어서 빼고 해시한다. 커스텀 이미지 펫에는 적용하지 않는다(도트 아기 부엉이에만).
+  // 항목마다 10종(+없음): 모자·안경·목·배 문신·볼. 색도 이름으로 정한다 —
+  //  · 몸 색은 바꾸지 않는다(사용자 결정 — Claude 오렌지/Codex 보라 그대로)
+  //  · 액세서리: 색상환 어디든, 채도 60~78%·밝기 50~60% (너무 칙칙하거나 형광이 되지 않게). 둘째 색은 첫 색과 120~240° 떨어진 색
+  // 팔레트 26~34: 26 주색 27 주색 그늘 28 금 29 어두운색(렌즈·모자) 30 렌즈 반짝 31 문신 32 둘째 색 33 둘째 색 그늘 34 은
+  function baseName(name) { return String(name || '').trim().replace(/\s*\(\d+\)$/, '').replace(/-[0-9a-f]{2}$/i, '').trim(); }
+  function hash32(str) { let h = 0x811c9dc5; for (const ch of str) { h ^= ch.codePointAt(0); h = Math.imul(h, 0x01000193) >>> 0; } return h >>> 0; }
+  function rng(seed) { let a = seed >>> 0; return () => { a = (a + 0x6D2B79F5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+  const pickW = (r, table) => { const total = table.reduce((a, [, w]) => a + w, 0); let x = r() * total; for (const [v, w] of table) { if ((x -= w) < 0) return v; } return table[0][0]; };
+  // 색 계산 (HSL)
+  function hsl(h, s, l) { h = ((h % 360) + 360) % 360; s = Math.max(0, Math.min(100, s)) / 100; l = Math.max(0, Math.min(100, l)) / 100; const k = (n) => (n + h / 30) % 12, a = s * Math.min(l, 1 - l);
+    const f = (n) => Math.round(255 * (l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1)))); return '#' + [f(0), f(8), f(4)].map(v => v.toString(16).padStart(2, '0')).join(''); }
+  // 이름별 팔레트 = 기본 팔레트(몸 색 그대로) + 액세서리 색 (캐시)
+  const tintCache = new Map();
+  function tinted(palName, tr) {
+    const k = palName + '|' + tr.key; if (tintCache.has(k)) return tintCache.get(k);
+    const base = PAL[palName] || PAL.claude, out = Object.assign({}, base, tr.colors);
+    if (tintCache.size > 200) tintCache.clear(); tintCache.set(k, out); return out;
+  }
+
+  const HATS = [['none', 4], ['beanie', 1], ['cap', 1], ['crown', 1], ['tophat', 1], ['flower', 1], ['bow', 1], ['party', 1], ['sprout', 1], ['beret', 1], ['headphones', 1]];
+  const EYEWEAR = [['none', 8], ['round', 1], ['square', 1], ['shades', 1], ['monocle', 1], ['heart', 1], ['star', 1], ['goggles', 1], ['eyepatch', 1], ['3d', 1], ['visor', 1]];
+  const NECK = [['none', 7], ['bowtie', 1], ['bandana', 1], ['beads', 1], ['scarf', 1], ['necktie', 1], ['bell', 1], ['medal', 1], ['lei', 1], ['chain', 1], ['pendant', 1]];
+  const MARK = [['none', 7], ['heart', 1], ['star', 1], ['bolt', 1], ['moon', 1], ['anchor', 1], ['flower', 1], ['paw', 1], ['note', 1], ['diamond', 1], ['skull', 1]];
+  const CHEEK = [['blush', 6], ['freckles', 1], ['stripes', 1], ['bandaid', 1], ['scar', 1], ['mole', 1], ['whiskers', 1], ['heart', 1], ['star', 1], ['swirl', 1]];
+  // 이름 → 모습. 빈 이름이면 null(맨 부엉이)
+  function traitsFor(name) {
+    const key = baseName(name); if (!key) return null;
+    const r = rng(hash32(key));
+    const tr = { key, hat: pickW(r, HATS), eyewear: pickW(r, EYEWEAR), neck: pickW(r, NECK), mark: pickW(r, MARK), cheek: pickW(r, CHEEK) };
+    const h1 = r() * 360, s1 = 60 + r() * 18, l1 = 50 + r() * 10, h2 = h1 + 120 + r() * 120, s2 = 58 + r() * 18, l2 = 50 + r() * 10;
+    tr.colors = { 26: hsl(h1, s1, l1), 27: hsl(h1, s1, l1 - 18), 28: '#f5c542', 29: '#26262e', 30: '#9fd8ff', 31: hsl(r() * 360, 40 + r() * 12, 32 + r() * 6), 32: hsl(h2, s2, l2), 33: hsl(h2, s2, l2 - 18), 34: '#c9ced6' };
+    r(); r(); // (예전 몸 색 조정 몫 — 난수 순서를 지켜 다른 항목의 결과가 바뀌지 않게)
+    // 맨 부엉이만 나오지 않게: 하나도 없으면 모자 하나는 쓴다
+    if (tr.hat === 'none' && tr.eyewear === 'none' && tr.neck === 'none' && tr.mark === 'none') tr.hat = HATS[1 + Math.floor(r() * (HATS.length - 1))][0];
+    return tr;
+  }
+  const PATTERNS = { // 배 문신 (# = 문신 색). 배 가운데에 맞춰 놓는다
+    heart: ['.#.#.', '#####', '.###.', '..#..'], star: ['..#..', '#####', '.###.', '.#.#.'], bolt: ['...##', '..##.', '.####', '.##..', '##...'],
+    moon: ['.###.', '##...', '##...', '.###.'], anchor: ['..#..', '#####', '..#..', '#.#.#', '.###.'], flower: ['.#.#.', '##.##', '..#..', '##.##', '.#.#.'],
+    paw: ['.#.#.', '#...#', '.###.', '.###.'], note: ['...##', '...#.', '...#.', '.###.', '.##..'], diamond: ['..#..', '.###.', '#####', '.###.', '..#..'], skull: ['.###.', '#.#.#', '#####', '.#.#.'],
+  };
+  // 그리드 위에 액세서리를 얹는다. side = 걷기(옆모습) 프레임
+  function accessorize(g, tr, side) {
+    const set = setter(g, CW, CH, COY), pts = (list, c) => each(list, (x, y) => set(x, y, c));
+    const fx = side ? 2.5 : 0; // 옆모습은 얼굴·배가 오른쪽으로 치우침
+    // ── 볼 (정면: 양쪽 / 옆: 오른쪽 하나) ──
+    const both = (list, c) => { if (side) pts(list.map(([x, y]) => [x + 16, y]), c); else { pts(list, c); pts(list.map(([x, y]) => [23 - x, y]), c); } };
+    switch (tr.cheek) {
+      case 'freckles': both([[3, 13], [4, 14], [5, 13]], 6); break;
+      case 'stripes': both([[3, 14], [4, 14], [3, 15]], 31); break;
+      case 'bandaid': if (side) pts([[19, 14], [20, 14], [19, 15], [20, 15]], 25); else { pts([[17, 13], [18, 13], [19, 13], [20, 13], [17, 14], [18, 14], [19, 14], [20, 14]], 25); pts([[18, 13], [19, 14]], 6); } break;
+      case 'scar': if (side) pts([[19, 13], [20, 14]], 1); else pts([[3, 13], [5, 13], [4, 14], [3, 15], [5, 15]], 1); break;
+      case 'mole': set(side ? 20 : 19, 15, 1); break;
+      case 'whiskers': both([[3, 13], [4, 13], [3, 15], [4, 15]], 1); break;
+      case 'heart': if (side) pts([[19, 14], [20, 14], [19, 15]], 21); else pts([[18, 13], [20, 13], [18, 14], [19, 14], [20, 14], [19, 15]], 21); break;
+      case 'star': if (side) pts([[20, 13], [19, 14], [20, 14], [20, 15]], 28); else pts([[19, 13], [18, 14], [19, 14], [20, 14], [19, 15]], 28); break;
+      case 'swirl': both([[3, 13], [4, 13], [5, 14], [4, 15], [3, 14]], 9); break;
+    }
+    // ── 배 문신 ──
+    const pat = PATTERNS[tr.mark];
+    if (pat) { const w = pat[0].length, x0 = Math.round(12 + fx - w / 2); pat.forEach((row, j) => [...row].forEach((ch, i) => { if (ch === '#') set(x0 + i, 18 + j, 31); })); }
+    // ── 목 ── (정면 목선 = y15~16, 배 위쪽)
+    const neckLine = (c, y0) => { for (let x = 5; x <= 18; x++) if (inC(x, y0, 12, 14, 9.4)) set(x, y0, c); };
+    const arc = (c, step, alt) => { for (let x = 6; x <= 17; x += step) set(x, Math.abs(x - 11.5) < 4 ? 16 : 15, alt && (x / step) % 2 ? alt : c); };
+    switch (tr.neck) {
+      case 'bowtie': if (side) pts([[16, 15], [17, 15], [17, 16], [16, 16]], 32); else { pts([[9, 15], [10, 15], [13, 15], [14, 15], [9, 16], [10, 16], [13, 16], [14, 16], [9, 17], [10, 17], [13, 17], [14, 17]], 32); pts([[11, 16], [12, 16]], 33); } break;
+      case 'bandana': neckLine(32, 15); pts(side ? [[15, 16], [16, 16], [16, 17]] : [[10, 16], [11, 16], [12, 16], [13, 16], [11, 17], [12, 17]], 33); break;
+      case 'beads': arc(28, 2, 32); break;
+      case 'scarf': neckLine(26, 15); neckLine(27, 16); pts(side ? [[12, 17], [12, 18], [13, 17], [13, 18], [12, 19]] : [[15, 17], [16, 17], [15, 18], [16, 18], [15, 19], [16, 19], [16, 20]], 26); break;
+      case 'necktie': if (side) pts([[17, 15], [17, 16], [17, 17], [18, 18]], 32); else { pts([[11, 15], [12, 15]], 33); pts([[11, 16], [12, 16], [11, 17], [12, 17], [10, 18], [11, 18], [12, 18], [13, 18], [11, 19], [12, 19]], 32); } break;
+      case 'bell': neckLine(26, 15); if (side) pts([[17, 16], [17, 17]], 28); else { pts([[11, 16], [12, 16], [10, 17], [11, 17], [12, 17], [13, 17]], 28); set(11, 18, 1); set(12, 18, 1); } break;
+      case 'medal': if (side) { pts([[16, 15], [17, 16]], 26); pts([[17, 17], [18, 17], [17, 18], [18, 18]], 28); } else { pts([[9, 15], [10, 16], [14, 15], [13, 16]], 26); pts([[11, 17], [12, 17], [11, 18], [12, 18]], 28); } break;
+      case 'lei': for (let x = 5; x <= 18; x++) { const y = Math.abs(x - 11.5) < 4 ? 16 : 15; if (side && x < 12) continue; set(x, y, [21, 28, 26][x % 3]); } break;
+      case 'chain': arc(28, 1); break;
+      case 'pendant': arc(34, 1); if (side) pts([[17, 17], [18, 17], [17, 18]], 21); else pts([[11, 17], [12, 17], [11, 18], [12, 18], [11, 19], [12, 19]], 21); break;
+    }
+    // ── 안경 (정면: 두 눈 / 옆: 한 눈) ──
+    const eyes = side ? [[16.6, 10.5]] : [[7.5, 10.5], [16.5, 10.5]];
+    const ring = (cx, cy, ro, ri, c) => { for (let y = Math.floor(cy - ro) - 1; y <= cy + ro + 1; y++) for (let x = Math.floor(cx - ro) - 1; x <= cx + ro + 1; x++) if (inC(x, y, cx, cy, ro) && !inC(x, y, cx, cy, ri)) set(x, y, c); };
+    const disc = (cx, cy, rx, ry, c) => { for (let y = Math.floor(cy - ry) - 1; y <= cy + ry + 1; y++) for (let x = Math.floor(cx - rx) - 1; x <= cx + rx + 1; x++) if (inE(x, y, cx, cy, rx, ry)) set(x, y, c); };
+    const bridge = (c) => { if (!side) { set(11, 10, c); set(12, 10, c); } };
+    const shape = (rows, cx, cy, c) => rows.forEach((row, j) => [...row].forEach((ch, i) => { if (ch !== '.') set(Math.round(cx - row.length / 2) + i, Math.round(cy - rows.length / 2) + j, ch === 'o' ? 1 : c); }));
+    switch (tr.eyewear) {
+      case 'round': for (const [cx, cy] of eyes) ring(cx, cy, 4.5, 3.7, 26); bridge(26); break;
+      case 'square': for (const [cx, cy] of eyes) for (let y = 6; y <= 14; y++) for (let x = Math.round(cx - 4); x <= Math.round(cx + 3); x++) if (y === 6 || y === 14 || x === Math.round(cx - 4) || x === Math.round(cx + 3)) set(x, y, 29); bridge(29); break;
+      case 'shades': for (const [cx, cy] of eyes) { disc(cx, cy + .3, 3.4, 2.6, 29); set(Math.floor(cx) - 1, Math.floor(cy) - 1, 30); set(Math.floor(cx), Math.floor(cy) - 1, 30); } if (!side) for (let x = 10; x <= 13; x++) set(x, 10, 29); break;
+      case 'monocle': { const [cx, cy] = eyes[eyes.length - 1]; ring(cx, cy, 4.5, 3.7, 28); pts(side ? [[19, 13], [19, 14], [18, 15]] : [[21, 12], [21, 13], [20, 14]], 28); break; }
+      case 'heart': for (const [cx, cy] of eyes) shape(['.##.##.', 'o##o##o'.replace(/o/g, '#'), '#######', '.#####.', '..###..', '...#...'], cx, cy, 21); bridge(21); break;
+      case 'star': for (const [cx, cy] of eyes) shape(['...#...', '..###..', '#######', '.#####.', '.##.##.', '.#...#.'], cx, cy, 28); bridge(28); break;
+      case 'goggles': if (!side) for (let x = 2; x <= 21; x++) set(x, 10, 29); for (const [cx, cy] of eyes) ring(cx, cy, 4.6, 3.5, 34); break;
+      case 'eyepatch': { const [cx, cy] = eyes[eyes.length - 1]; if (!side) for (let i = 0; i <= 6; i++) set(6 + i, 5 + Math.floor(i / 2), 29); disc(cx, cy, 3.2, 3.2, 29); break; }
+      case '3d': for (let k = 0; k < eyes.length; k++) { const [cx, cy] = eyes[k]; disc(cx, cy, 3.3, 2.8, side || k === 1 ? 22 : 21); ring(cx, cy, 4.3, 3.4, 25); } bridge(25); break;
+      case 'visor': for (let x = side ? 12 : 3; x <= (side ? 22 : 20); x++) { set(x, 9, 29); set(x, 10, 22); set(x, 11, 22); set(x, 12, 29); } set(side ? 15 : 6, 10, 15); break;
+    }
+    // ── 모자 (머리 꼭대기 y≈5, 위로는 이펙트 여백 4행까지 쓸 수 있다) ──
+    const hx = side ? 1 : 0;
+    // 정수리를 덮는 반달(모자 몸통): 머리 위로 솟은 타원의 아래 줄까지
+    const dome = (top, bottom, cFill, cRib) => { const inD = (x, y) => y >= top && y <= bottom && inE(x, y, 12 + hx, bottom + 1, 7.6, bottom + 1 - top + .4);
+      for (let y = top; y <= bottom; y++) for (let x = 2; x <= 22; x++) { if (!inD(x, y)) continue; const edge = !inD(x, y - 1) || !inD(x - 1, y) || !inD(x + 1, y); set(x, y, edge ? 1 : (y >= bottom - 1 ? cRib : cFill)); } };
+    switch (tr.hat) {
+      case 'beanie': dome(1, 6, 26, 27); pts([[11 + hx, -1], [12 + hx, -1], [11 + hx, 0], [12 + hx, 0]], 25); break;
+      case 'cap': dome(2, 6, 26, 26); for (let x = side ? 14 : 2; x <= (side ? 23 : 11); x++) { set(x, 6, 27); set(x, 7, 1); } set(12 + hx, 2, 27); break;
+      case 'crown': for (let x = 8; x <= 16; x++) { set(x + hx, 4, 28); set(x + hx, 3, 28); } pts([[8, 2], [8, 1], [12, 2], [12, 1], [12, 0], [16, 2], [16, 1], [10, 2], [14, 2]].map(([x, y]) => [x + hx, y]), 28); set(12 + hx, 3, 26); set(10 + hx, 3, 32); set(14 + hx, 3, 32); break;
+      case 'tophat': for (let x = 6; x <= 18; x++) set(x + hx, 4, 1); for (let y = -3; y <= 3; y++) for (let x = 8; x <= 16; x++) set(x + hx, y, (x === 8 || x === 16 || y === -3) ? 1 : (y === 2 ? 26 : 29)); break;
+      case 'flower': { const fx0 = side ? 10 : 15, fy0 = 4; each([[0, -1], [-1, 0], [1, 0], [0, 1], [-1, -1], [1, 1]], (dx, dy) => set(fx0 + dx, fy0 + dy, dx === dy ? 32 : 26)); set(fx0, fy0, 28); break; }
+      case 'bow': { const bx = side ? 10 : 7; each([[-2, -1], [-2, 0], [-2, 1], [-1, 0], [1, 0], [2, -1], [2, 0], [2, 1]], (dx, dy) => set(bx + dx, 5 + dy, 26)); set(bx, 5, 27); break; }
+      case 'party': for (let y = -3; y <= 4; y++) { const half = Math.floor((y + 3) / 2.3); for (let x = 12 - half; x <= 12 + half; x++) set(x + hx, y, (x === 12 - half || x === 12 + half) ? 1 : ((y + 4) % 3 === 0 ? 32 : 26)); } set(12 + hx, -4, 25); break;
+      case 'sprout': pts([[12, 4], [12, 3], [12, 2]].map(([x, y]) => [x + hx, y]), 13); pts([[10, 1], [11, 1], [11, 2], [13, 0], [14, 0], [14, 1], [13, 1]].map(([x, y]) => [x + hx, y]), 24); break;
+      case 'beret': for (let y = 2; y <= 5; y++) for (let x = 3; x <= 20; x++) { const inB = (xx, yy) => yy >= 2 && yy <= 5 && inE(xx, yy, 11 + hx, 4, 7, 1.9); if (!inB(x, y)) continue; set(x, y, !inB(x, y - 1) || !inB(x, y + 1) || !inB(x - 1, y) || !inB(x + 1, y) ? 1 : 26); } set(11 + hx, 1, 27); break;
+      case 'headphones': for (let y = 1; y <= 9; y++) for (let x = 2; x <= 21; x++) if (inE(x, y, 12 + hx, 9, 9.6, 7.6) && !inE(x, y, 12 + hx, 9, 8.6, 6.6) && y <= 7) set(x, y, 29);
+        if (side) pts([[9, 8], [10, 8], [9, 9], [10, 9], [9, 10], [10, 10], [9, 11], [10, 11]], 26); else { pts([[2, 8], [3, 8], [2, 9], [3, 9], [2, 10], [3, 10], [2, 11], [3, 11]], 26); pts([[20, 8], [21, 8], [20, 9], [21, 9], [20, 10], [21, 10], [20, 11], [21, 11]], 26); } break;
+    }
+  }
+
   function paint(canvas, g, pal, scale) {
     const W = g[0].length, H = g.length, s = scale || 1;
     if (canvas.width !== W * s || canvas.height !== H * s) { canvas.width = W * s; canvas.height = H * s; }
@@ -205,7 +323,9 @@
     get W() { return this.kind === 'mother' ? MW : CW; }
     get H() { return this.kind === 'mother' ? MH : CH; }
     setScale(s) { this.scale = Math.max(1, Math.round(s)); this.canvas.style.width = (this.W * this.scale) + 'px'; this.canvas.style.height = (this.H * this.scale) + 'px'; this.lastFrame = -1; }
-    setPalette(name) { if (PAL[name] && name !== this.pal) { this.pal = name; this.lastFrame = -1; } }
+    setPalette(name) { if (PAL[name] && name !== this.pal) { this.pal = name; this.lastFrame = -1; this.lastKey = null; } }
+    // 세션 이름 → 액세서리(아기 부엉이만). 같은 기본 이름이면 항상 같은 모습
+    setTraits(name) { const tr = this.kind === 'chick' ? traitsFor(name) : null; if ((tr && tr.key) === (this.traits && this.traits.key)) return; this.traits = tr; this.lastFrame = -1; this.lastKey = null; }
     setState(s) {
       const table = this.kind === 'mother' ? MOTHER : CHICK;
       if (!table[s]) s = 'idle';
@@ -223,10 +343,13 @@
       const dt = t - this.stateSince;
       if (this.state === 'land' && dt > 0.6) { this.state = 'idle'; ensureClock(); }
       const f = table[this.state] || table.idle;
-      const g = f(t, dt), key = gridKey(g) + '#' + this.pal + '#' + this.scale;
+      const g = f(t, dt);
+      if (this.traits) accessorize(g, this.traits, this.state === 'walk');
+      const key = gridKey(g) + '#' + this.pal + '#' + this.scale + '#' + (this.traits ? this.traits.key : '');
       if (!force && key === this.lastKey) return; // 그림이 같으면 칠하지 않음
       this.lastKey = key;
-      paint(this.canvas, g, PAL[this.pal] || PAL.claude, this.scale);
+      const base = PAL[this.pal] || PAL.claude;
+      paint(this.canvas, g, this.traits ? tinted(this.pal, this.traits) : base, this.scale);
     }
     destroy() { live.delete(this); if (!live.size) stopClock(); }
     static tickAll(nowMs) { if (paused) return; const t = nowMs / 1000; for (const s of live) s.draw(t, false); }
@@ -235,5 +358,5 @@
     static frame(kind, state, t) { const table = kind === 'mother' ? MOTHER : CHICK; return (table[state] || table.idle)(t || 0, 0.2); }
   }
 
-  window.DotSprites = { DotSprite, PAL, paint, CODEX_ACCENT, CHICK_SIZE: [CW, CH], MOTHER_SIZE: [MW, MH], STATES: { chick: Object.keys(CHICK), mother: Object.keys(MOTHER) } };
+  window.DotSprites = { DotSprite, PAL, paint, traitsFor, baseName, accessorize, tinted, ACCESSORIES: { hat: HATS, eyewear: EYEWEAR, neck: NECK, mark: MARK, cheek: CHEEK }, CODEX_ACCENT, CHICK_SIZE: [CW, CH], MOTHER_SIZE: [MW, MH], STATES: { chick: Object.keys(CHICK), mother: Object.keys(MOTHER) } };
 })();

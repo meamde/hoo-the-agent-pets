@@ -95,6 +95,7 @@ class SessionPet {
   useDot() {
     this.spriteEl.hidden = true; this.dotEl.hidden = false; this.el.classList.add('is-dot');
     if (!this.dot) this.dot = new DotSprites.DotSprite(this.dotEl, 'chick', this.provider === 'codex' ? 'codex' : 'claude', 3);
+    this.dot.setTraits(this.name); // 세션 이름으로 정해지는 액세서리(같은 이름 = 같은 모습)
     this.dot.setState(this.state); this.cx = 0.5; this.cy = 1; this.render();
   }
   async setSprite(dataUrl) {
@@ -183,7 +184,7 @@ class SessionPet {
     if (this.dot) this.dot.setState(state);
   }
   landRestore() { const back = this.sticky === 'form' ? 'wait' : this.sticky === 'done' ? 'done' : this.sticky === 'wait' ? 'wait' : this.working ? 'work' : 'idle'; this.enter(back, back === 'idle' ? 1500 : 0); }
-  setName(n) { if (n && n !== this.name) { this.name = n; this.nameEl.textContent = n; } }
+  setName(n) { if (this.dot) this.dot.setTraits(n); if (n && n !== this.name) { this.name = n; this.nameEl.textContent = n; } }
   // 말풍선은 창(280×200) 위쪽 여유 ~78px 안에 들어가야 한다 → 안쪽 span에서 줄 수 제한(.sbtext, 3줄/큰 말풍선 2줄) 후 …
   showBubble(text, big = false) { this.bubbleEl.textContent = ''; const t = document.createElement('span'); t.className = 'sbtext'; t.textContent = text; this.bubbleEl.appendChild(t); this.bubbleEl.classList.toggle('big', big); this.bubbleEl.classList.remove('show'); void this.bubbleEl.offsetWidth; this.bubbleEl.classList.add('show'); }
   hideBubble() { this.bubbleEl.classList.remove('show'); }
