@@ -4,110 +4,94 @@
 <meta charset="UTF-8">
 <title>Hoo — 패널</title>
 <link rel="stylesheet" href="styles/panel.css">
-<style>
-  /* 패널 창: 창 = 패널. 투명 창에 둥근 패널 하나 */
-  html, body { background: transparent; }
-  #panel { display: flex; position: absolute; inset: 0; width: auto; max-height: none; }
-</style>
 </head>
-<body>
+<body data-provider="claude">
+<!-- 패널 창 = 패널 하나(460×520). 위 머리말 · 가운데 탭 본문 · 아래 탭바 (2026-10 시안 B) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 11l8-7 8 7v9a1 1 0 0 1-1 1h-4v-6h-6v6H5a1 1 0 0 1-1-1z"/></symbol>
+  <symbol id="i-chat" viewBox="0 0 24 24"><path d="M20 12a8 8 0 0 1-11.6 7.1L4 20l1-4.2A8 8 0 1 1 20 12z"/></symbol>
+  <symbol id="i-cmd" viewBox="0 0 24 24"><path d="M5 7l5 5-5 5"/><path d="M12 17h7"/></symbol>
+  <symbol id="i-gauge" viewBox="0 0 24 24"><path d="M4 16a8 8 0 1 1 16 0"/><path d="M12 16l4-5"/></symbol>
+  <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-form" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 9h6M9 13h6M9 17h3"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-hand" viewBox="0 0 24 24"><path d="M12 8v4M12 16h.01"/><circle cx="12" cy="12" r="9"/></symbol>
+  <symbol id="i-run" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></symbol>
+  <symbol id="i-owl" viewBox="0 0 24 24"><circle cx="8" cy="11" r="3.2"/><circle cx="16" cy="11" r="3.2"/><path d="M12 14.5l-1.2 1.6h2.4z"/><path d="M4 6l3 2M20 6l-3 2"/></symbol>
+</svg>
+
 <div id="panel" class="interactive">
-    <div class="provider-row"><label for="provider-select">명령·잡담·사용량</label><select id="provider-select"><option value="claude">Claude</option><option value="codex">Codex</option></select><span>세션 목록은 함께 표시</span></div>
-    <div id="panel-header">
-      <button class="tab active" data-tab="chat">💬 잡담</button>
-      <button class="tab" data-tab="cmd">🗣️ 명령</button>
-      <button class="tab" data-tab="procs">📋 목록 <span id="proc-count"></span></button>
-      <button class="tab" data-tab="usage">📊 사용량</button>
-      <button class="tab" data-tab="settings">⚙️ 설정</button>
-      <button id="panel-close">✕</button>
+  <header id="panel-head">
+    <div class="avatar"><svg class="ic"><use href="#i-owl"/></svg></div>
+    <div class="head-text">
+      <div class="head-title" id="head-title">Hoo</div>
+      <div class="head-sub" id="head-sub">세션을 살펴보는 중…</div>
     </div>
+    <div class="seg" id="provider-seg" role="group" aria-label="잡담·명령·사용량에 쓸 AI">
+      <button data-provider="claude">Claude</button><button data-provider="codex">Codex</button>
+    </div>
+    <button id="panel-close" class="icon-btn" aria-label="패널 닫기"><svg class="ic"><use href="#i-x"/></svg></button>
+  </header>
 
-    <div class="tab-body active" data-tab="chat">
-      <div id="chat-log"><div class="empty">아무 얘기나 걸어보세요 🐾</div></div>
-      <div class="row">
-        <input type="text" id="chat-input" placeholder="오늘 하루 어땠어요? (Enter 전송)">
-        <button class="btn" id="chat-send">전송</button>
-      </div>
-      <div class="row">
-        <span class="hint" style="flex:1">대화 맥락이 유지됩니다</span>
-        <button class="btn ghost small" id="chat-reset">새 대화</button>
-      </div>
-    </div>
+  <section class="tab-body active" data-tab="home">
+    <div class="usage-mini" id="usage-mini"></div>
+    <div id="home-list"><div class="empty">불러오는 중…</div></div>
+  </section>
 
-    <div class="tab-body" data-tab="cmd">
-      <div class="row">
-        <label>작업 폴더</label>
-        <input type="text" id="cwd-input" placeholder="~">
-      </div>
-      <textarea id="prompt-input" placeholder="선택한 AI에게 시킬 일을 입력하세요… (⌘+Enter 실행)"></textarea>
-      <div class="row">
-        <button class="btn" id="run-btn">▶ 실행</button>
-        <span class="hint">선택한 AI로 실행하고 결과를 아래에 표시합니다</span>
-      </div>
-      <div id="sessions"></div>
+  <section class="tab-body" data-tab="chat">
+    <div id="chat-log"><div class="empty">아무 얘기나 걸어보세요</div></div>
+    <div class="composer">
+      <input type="text" id="chat-input" placeholder="오늘 하루 어땠어요? (Enter 전송)">
+      <button class="btn primary" id="chat-send">전송</button>
     </div>
+    <div class="row"><span class="hint grow">대화 맥락이 유지됩니다</span><button class="btn ghost small" id="chat-reset">새 대화</button></div>
+  </section>
 
-    <div class="tab-body" data-tab="procs">
-      <div class="row">
-        <span class="hint" style="flex:1">이 PC에서 연결된 Claude · Codex 세션</span>
-        <button class="btn ghost small" id="refresh-procs">새로고침</button>
-      </div>
-      <div id="proc-list"><div class="empty">불러오는 중…</div></div>
-    </div>
+  <section class="tab-body" data-tab="cmd">
+    <label class="field"><span>작업 폴더</span><input type="text" id="cwd-input" placeholder="~"></label>
+    <textarea id="prompt-input" placeholder="선택한 AI에게 시킬 일을 입력하세요… (⌘+Enter 실행)"></textarea>
+    <div class="row"><button class="btn primary" id="run-btn">실행</button><span class="hint">결과는 아래에 표시됩니다</span></div>
+    <div id="sessions"></div>
+  </section>
 
-    <div class="tab-body" data-tab="usage">
-      <div class="row">
-        <span class="hint" id="usage-caption" style="flex:1">Claude 구독 사용량</span>
-        <button class="btn ghost small" id="refresh-usage">새로고침</button>
-      </div>
-      <div id="usage-body"><div class="empty">불러오는 중…</div></div>
-    </div>
+  <section class="tab-body" data-tab="usage">
+    <div class="row"><span class="hint grow" id="usage-caption">Claude 구독 사용량</span><button class="btn ghost small" id="refresh-usage">새로고침</button></div>
+    <div id="usage-body"><div class="empty">불러오는 중…</div></div>
+  </section>
 
-    <div class="tab-body" data-tab="settings">
-      <div class="row">
-        <button class="btn" id="change-image">🖼️ 펫 이미지 변경…</button>
-        <button class="btn ghost" id="reset-image" title="커스텀 이미지를 지우고 기본 도트 어미새로">🐾 기본 모습으로</button>
-        <span class="hint">또는 이미지를 펫 위로 드래그&드롭</span>
-      </div>
-      <div class="row">
-        <label>배경 자동 제거</label>
-        <input type="checkbox" id="bg-remove" checked>
-        <span class="hint">단색 배경 사진을 넣으면 배경을 지워줍니다</span>
-      </div>
-      <div class="row">
-        <label>크기</label>
-        <input type="range" id="size-slider" min="72" max="256" value="128" style="flex:1">
-        <span id="size-label" class="hint">128px</span>
-      </div>
-      <div class="row">
-        <label>좌우 반전</label>
-        <input type="checkbox" id="flip-check">
-        <span class="hint">이미지가 왼쪽을 보고 있으면 체크</span>
-      </div>
-      <div class="row" style="margin-top:6px"><span class="hint" style="flex:1;font-weight:700;color:#d8cdbf">완료·입력 알림 강조</span></div>
-      <div class="row">
-        <label>알림 파동(링)</label>
-        <input type="checkbox" id="alert-halo" checked>
-        <span class="hint">완료·입력 필요 시 펫 주위로 링이 퍼집니다</span>
-      </div>
-      <div class="row">
-        <label>스포트라이트</label>
-        <input type="checkbox" id="alert-spotlight" checked>
-        <span class="hint">오래 확인 안 하면 화면을 어둡게 해 강조합니다</span>
-      </div>
-      <div class="row" style="margin-top:6px"><span class="hint" style="flex:1;font-weight:700;color:#d8cdbf">입력 폼</span></div>
-      <div class="row">
-        <label>폼 모드 기본 켜기</label>
-        <input type="checkbox" id="form-default">
-        <span class="hint">모든 세션에서 에이전트가 물어볼 때 폼을 띄웁니다. 폴더별로는 /session-form off</span>
-      </div>
-      <div class="sep"></div>
-      <div class="row">
-        <button class="btn danger" id="quit-btn">앱 종료</button>
-      </div>
+  <section class="tab-body" data-tab="settings">
+    <div class="group-title">펫 모습</div>
+    <div class="group">
+      <div class="item"><span class="grow">이미지</span><button class="btn small" id="change-image">변경…</button><button class="btn ghost small" id="reset-image" title="커스텀 이미지를 지우고 기본 도트 부엉이로">기본 모습</button></div>
+      <div class="item"><span class="grow">크기</span><input type="range" id="size-slider" min="72" max="256" value="128"><span id="size-label" class="hint num">128px</span></div>
+      <label class="item"><span class="grow">좌우 반전<small>이미지가 왼쪽을 보고 있으면 켜기</small></span><input type="checkbox" class="switch" id="flip-check"></label>
+      <label class="item"><span class="grow">배경 자동 제거<small>단색 배경 사진의 배경을 지웁니다</small></span><input type="checkbox" class="switch" id="bg-remove" checked></label>
     </div>
-  </div>
-  <div id="tooltip"></div>
+    <div class="group-title">알림</div>
+    <div class="group">
+      <label class="item"><span class="grow">알림 파동<small>완료·입력 필요 때 펫 주위로 링이 퍼집니다</small></span><input type="checkbox" class="switch" id="alert-halo" checked></label>
+      <label class="item"><span class="grow">스포트라이트<small>오래 확인 안 하면 화면을 어둡게 해 강조합니다</small></span><input type="checkbox" class="switch" id="alert-spotlight" checked></label>
+    </div>
+    <div class="group-title">입력 폼 · 최종 보고</div>
+    <div class="group">
+      <label class="item"><span class="grow">폼 모드 기본 켜기<small>에이전트가 물어볼 땐 입력 폼을, 작업이 끝난 펫을 누르면 최종 보고 창을 띄웁니다 · 폴더별로 끄기: /session-form off</small></span><input type="checkbox" class="switch" id="form-default"></label>
+    </div>
+    <div class="row end"><button class="btn danger" id="quit-btn">앱 종료</button></div>
+  </section>
+
+  <nav id="tabbar" aria-label="패널 메뉴">
+    <button class="tab active" data-tab="home"><svg class="ic"><use href="#i-home"/></svg><span>홈</span><b class="badge" id="home-badge" hidden></b></button>
+    <button class="tab" data-tab="chat"><svg class="ic"><use href="#i-chat"/></svg><span>잡담</span></button>
+    <button class="tab" data-tab="cmd"><svg class="ic"><use href="#i-cmd"/></svg><span>명령</span></button>
+    <button class="tab" data-tab="usage"><svg class="ic"><use href="#i-gauge"/></svg><span>사용량</span></button>
+    <button class="tab" data-tab="settings"><svg class="ic"><use href="#i-gear"/></svg><span>설정</span></button>
+  </nav>
+</div>
+<div id="tooltip"></div>
 <script src="panel.js"></script>
 </body>
 </html>

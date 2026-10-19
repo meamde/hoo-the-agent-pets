@@ -42,10 +42,17 @@ app.whenReady().then(async () => {
     if (m.errors.length) throw Error('main console errors: ' + m.errors.join(' | '));
     // 3) 패널
     const pn = await open('panel.html', {}, 460, 520);
-    await pn.js(`document.querySelector('[data-tab="procs"]').click()`); await sleep(400);
-    const pn1 = await pn.js(`({ rows: document.querySelectorAll('.proc').length, count: document.getElementById('proc-count').textContent, badgeBtn: [...document.querySelectorAll('.proc button')].some(b => b.textContent === '펫 숨기기') })`);
-    if (pn1.rows !== 3 || pn1.count !== '(3)' || !pn1.badgeBtn) throw Error('panel procs failed ' + JSON.stringify(pn1));
-    await pn.js(`providerSelect.value = 'codex'; providerSelect.dispatchEvent(new Event('change')); document.querySelector('[data-tab="usage"]').click()`); await sleep(400);
+    // 홈: 첫 줄은 완료 알림(보고 보기 버튼 → 펫 창에 open 부탁), 나머지는 진행 중. 카드를 누르면 펼침(데스크톱 Codex는 펫 숨기기)
+    await pn.js(`(async () => { window.smoke.setRows((await window.pet.listSessionsView()).map((r, i) => i === 0 ? { ...r, alert: 'done', alertSince: Date.now() - 120000 } : r)); document.querySelector('.tab[data-tab="home"]').click(); })()`); await sleep(400);
+    const pn1 = await pn.js(`(async () => {
+      const cards = document.querySelectorAll('.card.proc'), sub = document.getElementById('head-sub').textContent, badge = document.getElementById('home-badge').textContent;
+      const primary = cards[0] && cards[0].querySelector('.card-main .btn'); const pLabel = primary && primary.textContent; if (primary) primary.click();
+      document.querySelectorAll('.card.proc')[1].querySelector('.card-main').click(); await new Promise(r => setTimeout(r, 50));
+      const hideBtn = [...document.querySelectorAll('.card-more button')].some(b => b.textContent === '펫 숨기기');
+      return { rows: cards.length, sub, badge, pLabel, sentOpen: window.smoke.sent().some(s => s[0] === 'action' && s[2] === 'open'), hideBtn, mini: document.querySelectorAll('.umini').length };
+    })()`);
+    if (pn1.rows !== 3 || pn1.badge !== '1' || !/확인할 게 1개/.test(pn1.sub) || pn1.pLabel !== '보고 보기' || !pn1.sentOpen || !pn1.hideBtn || pn1.mini !== 2) throw Error('panel home failed ' + JSON.stringify(pn1));
+    await pn.js(`setProvider('codex'); document.querySelector('.tab[data-tab="usage"]').click()`); await sleep(400);
     const pn2 = await pn.js(`({ gauges: document.querySelectorAll('.ugauge').length, caption: document.getElementById('usage-caption').textContent })`);
     if (pn2.gauges < 1 || !/Codex/.test(pn2.caption)) throw Error('panel usage failed ' + JSON.stringify(pn2));
     if (pn.errors.length) throw Error('panel console errors: ' + pn.errors.join(' | '));

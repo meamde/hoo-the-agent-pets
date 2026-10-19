@@ -40,7 +40,7 @@ Claude Code와 **Codex CLI · Codex 데스크톱 앱** 세션을 함께 표시�
 각 행에서 **메시지 보내기**(살아있는 세션에 프롬프트 전달), **종료/중단**, 데스크톱 펫 **숨기기/표시**가 가능합니다.
 
 <p align="center">
-  <img src="docs/screenshots/procs-tab.png" alt="목록 탭 — Claude CLI와 Codex CLI·데스크톱 세션이 함께 표시" width="440">
+  <img src="docs/screenshots/home-tab.png" alt="홈 탭 — 확인할 일(폼·완료)을 카드에서 바로 처리하고, 진행 중·쉬는 세션을 함께 표시" width="440">
   &nbsp;&nbsp;
   <img src="docs/screenshots/context-menu.png" alt="세션펫 우클릭 메뉴 — 창 앞으로 · Finder 열기 · 폼 모드 · 이미지 변경 · 좌우 반전" width="440">
 </p>

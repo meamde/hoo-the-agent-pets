@@ -1,28 +1,36 @@
-/* Hoo — 패널 창 렌더러 (잡담·명령·목록·사용량·설정). pet.js의 패널 부분 이식.
- * 펫 상태 판정은 메인(lib/petwins.js)이 하므로 목록 탭은 메인이 실어주는 mode를 그대로 표시한다.
+/* Hoo — 패널 창 렌더러 (홈·잡담·명령·사용량·설정, 2026-10 시안 B: 머리말 + 홈 카드 + 아래 탭바).
+ * 펫 상태 판정은 메인(lib/petwins.js)이 하므로 홈은 메인이 실어주는 mode·task·alert를 그대로 표시한다.
+ * 카드 버튼(폼 열기·보고 보기·창 보기)은 petAction으로 그 펫 창에 부탁한다(알림 확인 처리도 펫 창이 함).
  * 메인펫 말풍선·몸짓은 panelEvent로 메인에 부탁하고, 설정 변경은 localStorage(창 간 공유) + settingsChanged 브로드캐스트. */
 const $ = (s) => document.querySelector(s);
+const svg = (id, cls) => { const n = 'http://www.w3.org/2000/svg'; const e = document.createElementNS(n, 'svg'); e.setAttribute('class', 'ic' + (cls ? ' ' + cls : '')); const u = document.createElementNS(n, 'use'); u.setAttribute('href', '#' + id); e.appendChild(u); return e; };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 let selectedProvider = localStorage.getItem('selectedProvider') === 'codex' ? 'codex' : 'claude';
-const providerSelect = $('#provider-select');
-providerSelect.value = selectedProvider;
-providerSelect.addEventListener('change', () => {
-  selectedProvider = providerSelect.value; localStorage.setItem('selectedProvider', selectedProvider);
-  chatSessionId = localStorage.getItem('chatSessionId:' + selectedProvider) || (selectedProvider === 'claude' ? localStorage.getItem('chatSessionId') : null);
+const providerSeg = $('#provider-seg');
+function paintProvider() {
+  document.body.dataset.provider = selectedProvider;
+  providerSeg.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.provider === selectedProvider));
+}
+function setProvider(v) {
+  v = v === 'codex' ? 'codex' : 'claude'; if (v === selectedProvider) return;
+  selectedProvider = v; localStorage.setItem('selectedProvider', v); paintProvider();
+  chatSessionId = localStorage.getItem('chatSessionId:' + v) || (v === 'claude' ? localStorage.getItem('chatSessionId') : null);
   chatLog.textContent = ''; refreshUsage(true); window.pet.settingsChanged('selectedProvider');
-});
+}
+providerSeg.querySelectorAll('button').forEach(b => b.addEventListener('click', () => setProvider(b.dataset.provider)));
+paintProvider();
 const say = (text, ms) => window.pet.panelEvent({ type: 'say', text, ms });
 const notify = (text) => window.pet.panelEvent({ type: 'notify', text });
 const petAnim = (name) => window.pet.panelEvent({ type: 'anim', name });
 
 $('#panel-close').addEventListener('click', () => window.pet.hidePanel());
-document.querySelectorAll('.tab').forEach((tab) => {
-  tab.addEventListener('click', () => {
-    document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t === tab));
-    document.querySelectorAll('.tab-body').forEach(b => b.classList.toggle('active', b.dataset.tab === tab.dataset.tab));
-    if (tab.dataset.tab === 'procs') refreshProcs();
-    if (tab.dataset.tab === 'usage') refreshUsage(true);
-  });
-});
+function showTab(name) {
+  document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
+  document.querySelectorAll('.tab-body').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+  if (name === 'home') refreshProcs();
+  if (name === 'usage') refreshUsage(true);
+}
+document.querySelectorAll('.tab').forEach((tab) => tab.addEventListener('click', () => showTab(tab.dataset.tab)));
 
 // ── 툴팁 ──
 const tooltipEl = $('#tooltip');
@@ -63,51 +71,83 @@ async function refreshUsage(force) {
   $('#usage-caption').textContent = (provider === 'codex' ? 'Codex' : 'Claude') + ' 구독 사용량';
   let u = null; try { u = await window.pet.getUsage(force, provider); } catch {}
   if (seq !== usageSeq) return;
-  renderUsageTab($('#usage-body'), u);
+  renderUsageTab($('#usage-body'), u); lastUsage = u; renderUsageMini(u);
   window.pet.settingsChanged('usage'); // 메인펫 HP바도 갱신
 }
 $('#refresh-usage').addEventListener('click', () => refreshUsage(true));
 
-// ── 목록 탭 ──
-let procs = [], sendRowOpen = false;
+// ── 홈: 사용량 요약 + 확인 필요 / 진행 중 / 쉬는 중 세션 카드 ──
+let procs = [], sendRowOpen = false, openCard = null, lastUsage = null;
 function procName(p) { if (p.sessionName) return p.sessionName; if (p.cwd) return p.cwd.split('/').filter(Boolean).pop(); return 'PID ' + p.pid; }
 function isDesktopPet(p) { return p.provider === 'codex' && p.transport === 'desktop'; }
+function ago(ms) { if (!ms) return ''; const m = Math.floor((Date.now() - ms) / 60000); return m < 1 ? '방금' : m < 60 ? m + '분' : Math.floor(m / 60) + '시간'; }
+// 카드 종류: form(폼 대기) · done(완료 미확인) · wait(입력 필요) · busy(작업 중) · idle
+function kindOf(p) { if (p.alert === 'form') return 'form'; if (p.alert === 'done') return 'done'; if (p.alert === 'wait' || p.mode === 'waiting') return 'wait'; return p.mode === 'working' ? 'busy' : 'idle'; }
+const KIND = {
+  form: { icon: 'i-form', sub: '입력 폼이 기다려요', btn: '폼 열기', action: 'open', cls: 'warn' },
+  done: { icon: 'i-check', sub: '작업을 마쳤어요', btn: '보고 보기', action: 'open', cls: '' },
+  wait: { icon: 'i-hand', sub: '입력이 필요해요', btn: '창 보기', action: 'focus', cls: 'warn' },
+  busy: { icon: 'i-run', sub: '작업 중…' },
+  idle: { icon: 'i-moon', sub: '쉬는 중' },
+};
 async function refreshProcs() {
   try { procs = await window.pet.listSessionsView(); } catch { return; }
-  $('#proc-count').textContent = procs.length ? `(${procs.length})` : '';
   renderProcs();
 }
 function renderProcs() {
-  const list = $('#proc-list');
+  const need = procs.filter(p => ['form', 'done', 'wait'].includes(kindOf(p)));
+  const badge = $('#home-badge'); badge.hidden = !need.length; badge.textContent = need.length;
+  $('#head-sub').textContent = !procs.length ? '실행 중인 세션이 없어요' : `세션 ${procs.length}개 · ` + (need.length ? `확인할 게 ${need.length}개 있어요` : '모두 순조로워요');
   if (sendRowOpen) return;
-  if (!procs.length) { list.innerHTML = '<div class="empty">실행 중인 Claude/Codex 세션이 없습니다 🍃</div>'; return; }
-  list.innerHTML = '';
-  for (const p of procs) {
-    const wrap = document.createElement('div'); wrap.className = 'proc-wrap';
-    const div = document.createElement('div'); div.className = 'proc';
-    const cwd = p.cwd || '(알 수 없음)'; const short = cwd.replace(/^\/Users\/[^/]+/, '~');
-    const mode = p.mode || 'idle'; const label = mode === 'working' ? '작업 중' : mode === 'waiting' ? '입력 필요' : '대기';
-    const dot = document.createElement('div'); dot.className = 'dot' + (mode === 'working' ? ' busy' : '') + (mode === 'waiting' ? ' wait' : '');
-    const info = document.createElement('div'); info.className = 'p-info';
-    const titleEl = document.createElement('div'); titleEl.className = 'p-cwd'; titleEl.dataset.tip = cwd; titleEl.textContent = p.sessionName || short;
-    const meta = document.createElement('div'); meta.className = 'p-meta';
-    meta.textContent = p.provider === 'codex' ? `Codex · ${p.transport === 'desktop' ? '데스크톱 앱' : p.transport === 'cli' ? 'CLI' : '서버'} · ${(p.sessionId || '').slice(0, 8)} · ${p.disconnected ? '재연결 중' : label}` : `PID ${p.pid} · CPU ${Number(p.cpu || 0).toFixed(1)}% · ${p.etime}${p.tty ? ' · ' + p.tty : ''}${p.kind === 'bg' ? ' · 백그라운드' : ''} · ${label}`;
-    info.append(titleEl, meta); div.append(dot, info);
-    if (cwd) { const send = document.createElement('button'); send.className = 'btn small'; send.textContent = '메시지'; send.title = '이 세션에 메시지를 보냅니다'; send.addEventListener('click', () => openSendRow(wrap, p, short, cwd)); div.appendChild(send); }
-    if (isDesktopPet(p)) { const v = document.createElement('button'); v.className = 'btn small'; v.textContent = p.hidden ? '펫 표시' : '펫 숨기기'; v.addEventListener('click', async () => { await window.pet.setDesktopHidden(p.id, !p.hidden); refreshProcs(); }); div.appendChild(v); }
-    const kill = document.createElement('button'); kill.className = 'btn danger small'; kill.textContent = p.provider === 'codex' && p.transport !== 'cli' ? '중단' : '종료';
-    kill.addEventListener('click', async () => {
-      if (!confirm(p.provider === 'codex' && p.transport !== 'cli' ? `${procName(p)} 작업을 중단할까요?` : `PID ${p.pid} (${short}) 프로세스를 종료할까요?`)) return;
-      const r = await window.pet.interruptSession({ provider: p.provider, sessionId: p.sessionId, pid: p.pid }); if (!r.ok) alert('종료 실패: ' + r.error); setTimeout(refreshProcs, 400);
-    });
-    div.appendChild(kill); wrap.appendChild(div); list.appendChild(wrap);
+  const list = $('#home-list'); list.textContent = '';
+  if (!procs.length) { list.appendChild(el('div', 'empty', '실행 중인 Claude·Codex 세션이 없어요')); return; }
+  const groups = [['확인 필요', need], ['진행 중', procs.filter(p => kindOf(p) === 'busy')], ['쉬는 중', procs.filter(p => kindOf(p) === 'idle')]];
+  for (const [title, rows] of groups) {
+    if (!rows.length) continue;
+    list.appendChild(el('div', 'sec', title));
+    for (const p of rows) list.appendChild(card(p));
   }
+}
+function card(p) {
+  const kind = kindOf(p), k = KIND[kind], cwd = p.cwd || '', short = cwd.replace(/^\/Users\/[^/]+/, '~');
+  const wrap = el('div', 'card proc'); wrap.dataset.id = p.id;
+  const main = el('div', 'card-main');
+  const tile = el('div', 'tile ' + kind); tile.appendChild(svg(k.icon)); main.appendChild(tile);
+  const text = el('div', 'c-text');
+  const name = el('div', 'c-name', procName(p)); if (cwd) name.dataset.tip = short;
+  if (p.provider === 'codex') name.appendChild(el('span', 'chip', 'Codex'));
+  const sub = kind === 'busy' && p.task ? p.task : kind === 'idle' && p.hidden ? '펫 숨김 · 쉬는 중' : k.sub;
+  text.append(name, el('div', 'c-sub', sub)); main.appendChild(text);
+  if (k.btn) {
+    const b = el('button', 'btn small ' + k.cls, k.btn);
+    b.addEventListener('click', (e) => { e.stopPropagation(); window.pet.petAction(p.id, k.action); setTimeout(refreshProcs, 300); });
+    main.appendChild(b);
+  } else if (p.alertSince) main.appendChild(el('span', 'c-age', ago(p.alertSince)));
+  main.addEventListener('click', () => { openCard = openCard === p.id ? null : p.id; renderProcs(); });
+  wrap.appendChild(main);
+  if (openCard === p.id) wrap.appendChild(moreRow(p, wrap, short, cwd));
+  return wrap;
+}
+// 카드를 누르면 펼쳐지는 작업들
+function moreRow(p, wrap, short, cwd) {
+  const more = el('div', 'card-more');
+  const add = (label, fn, cls) => { const b = el('button', 'btn small ' + (cls || 'ghost'), label); b.addEventListener('click', (e) => { e.stopPropagation(); fn(); }); more.appendChild(b); };
+  add('창 보기', () => window.pet.petAction(p.id, 'focus'));
+  add('최종 보고', () => window.pet.petAction(p.id, 'report'));
+  if (cwd) add('메시지', () => openSendRow(wrap, p, procName(p), cwd));
+  if (isDesktopPet(p)) add(p.hidden ? '펫 표시' : '펫 숨기기', async () => { await window.pet.setDesktopHidden(p.id, !p.hidden); refreshProcs(); });
+  const stop = p.provider === 'codex' && p.transport !== 'cli';
+  add(stop ? '중단' : '종료', async () => {
+    if (!confirm(stop ? `${procName(p)} 작업을 중단할까요?` : `PID ${p.pid} (${short}) 프로세스를 종료할까요?`)) return;
+    const r = await window.pet.interruptSession({ provider: p.provider, sessionId: p.sessionId, pid: p.pid }); if (!r.ok) alert('종료 실패: ' + r.error); setTimeout(refreshProcs, 400);
+  }, 'ghost danger');
+  return more;
 }
 function openSendRow(wrap, p, name, cwd) {
   if (sendRowOpen) return; sendRowOpen = true;
-  const row = document.createElement('div'); row.className = 'send-row';
-  const input = document.createElement('input'); input.type = 'text'; input.placeholder = `${name} 세션에 보낼 메시지… (Enter 전송, Esc 닫기)`;
-  const btn = document.createElement('button'); btn.className = 'btn small'; btn.textContent = '보내기';
+  const row = el('div', 'send-row');
+  const input = document.createElement('input'); input.type = 'text'; input.placeholder = `${name}에 보낼 메시지 (Enter 전송, Esc 닫기)`;
+  const btn = el('button', 'btn small primary', '보내기');
   const close = () => { sendRowOpen = false; row.remove(); renderProcs(); };
   const doSend = async () => {
     const text = input.value.trim(); if (!text) return; btn.disabled = true; btn.textContent = '전송 중…';
@@ -118,8 +158,21 @@ function openSendRow(wrap, p, name, cwd) {
   input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) doSend(); else if (e.key === 'Escape') close(); });
   row.append(input, btn); wrap.appendChild(row); input.focus();
 }
-$('#refresh-procs').addEventListener('click', refreshProcs);
-setInterval(() => { if (document.querySelector('.tab-body[data-tab="procs"]').classList.contains('active')) refreshProcs(); }, 1500);
+// 홈 위 사용량 요약 두 칸 (누르면 사용량 탭)
+function renderUsageMini(u) {
+  const box = $('#usage-mini'); box.textContent = '';
+  const cells = !u ? [] : u.windows ? u.windows.slice(0, 2).map(w => ({ l: w.minutes === 10080 ? '주간' : w.minutes === 300 ? '5시간' : w.name, w }))
+    : [{ l: '5시간', w: u.session }, { l: '주간', w: (u.weeks || []).find(x => /all models/i.test(x.model)) || (u.weeks || [])[0] }];
+  const name = selectedProvider === 'codex' ? 'Codex' : 'Claude';
+  for (const c of cells) {
+    const d = el('div', 'umini'); d.addEventListener('click', () => showTab('usage'));
+    const v = el('div', 'v'); v.append(el('b', null, c.w ? c.w.pct + '%' : '–'), el('span', null, c.w && c.w.resets ? c.w.resets : ''));
+    const bar = el('div', 'bar'), fill = document.createElement('i'); fill.style.width = (c.w ? Math.min(100, c.w.pct) : 0) + '%'; bar.appendChild(fill);
+    d.append(el('div', 'l', name + ' ' + c.l), v, bar); box.appendChild(d);
+  }
+  box.hidden = !cells.length;
+}
+setInterval(() => { if (document.querySelector('.tab-body[data-tab="home"]').classList.contains('active')) refreshProcs(); }, 1500);
 
 // ── 명령 실행 ──
 const sessions = new Map();
@@ -128,7 +181,7 @@ async function runPrompt() {
   const cwd = $('#cwd-input').value.trim() || undefined; const id = crypto.randomUUID();
   const el = document.createElement('div'); el.className = 'session';
   const head = document.createElement('div'); head.className = 's-head';
-  const status = document.createElement('span'); status.className = 's-status'; status.textContent = '⏳';
+  const status = document.createElement('span'); status.className = 's-status'; status.textContent = '실행 중';
   const promptEl = document.createElement('span'); promptEl.className = 's-prompt'; promptEl.title = prompt; promptEl.textContent = prompt;
   const stopBtn = document.createElement('button'); stopBtn.className = 'btn ghost small'; stopBtn.textContent = '중단'; stopBtn.addEventListener('click', () => window.pet.stopRun(id));
   head.append(status, promptEl, stopBtn); const pre = document.createElement('pre'); el.append(head, pre); $('#sessions').prepend(el);
@@ -140,7 +193,7 @@ async function runPrompt() {
 function taskLabel(prompt) { const one = prompt.replace(/\s+/g, ' ').trim(); return one.length > 24 ? one.slice(0, 24) + '…' : one; }
 function finishSession(id, code, error) {
   const s = sessions.get(id); if (!s) return; s.done = true;
-  s.el.querySelector('.s-status').textContent = code === 0 ? '✅' : '❌'; const stopBtn = s.el.querySelector('button'); if (stopBtn) stopBtn.remove();
+  const st = s.el.querySelector('.s-status'); st.textContent = code === 0 ? '완료' : '실패'; st.style.color = code === 0 ? 'var(--done)' : 'var(--danger)'; const stopBtn = s.el.querySelector('button'); if (stopBtn) stopBtn.remove();
   if (error) { const span = document.createElement('span'); span.className = 'err'; span.textContent = '\n' + error; s.pre.appendChild(span); }
   notify(code === 0 ? `✅ "${taskLabel(s.prompt)}" — 작업 완료` : `❌ "${taskLabel(s.prompt)}" — 작업 실패`);
 }
@@ -155,10 +208,10 @@ let chatBusy = false; const chatLog = $('#chat-log'), chatInput = $('#chat-input
 function addMsg(cls, text) { const first = chatLog.querySelector('.empty'); if (first) first.remove(); const div = document.createElement('div'); div.className = 'msg ' + cls; div.textContent = text; chatLog.appendChild(div); chatLog.scrollTop = chatLog.scrollHeight; return div; }
 async function sendChat() {
   const message = chatInput.value.trim(); if (!message || chatBusy) return;
-  chatBusy = true; chatInput.value = ''; addMsg('me', message); const thinking = addMsg('pet thinking', '생각 중… 🐾'); petAnim('work');
-  const chatProvider = selectedProvider; providerSelect.disabled = true;
+  chatBusy = true; chatInput.value = ''; addMsg('me', message); const thinking = addMsg('pet thinking', '생각 중…'); petAnim('work');
+  const chatProvider = selectedProvider; providerSeg.classList.add('locked');
   let r; try { r = await (chatProvider === 'codex' ? window.pet.chatCodex : window.pet.chatClaude)({ message, sessionId: chatSessionId }); } catch (e) { r = { ok: false, error: e.message }; }
-  providerSelect.disabled = false; thinking.remove(); chatBusy = false; petAnim('idle');
+  providerSeg.classList.remove('locked'); thinking.remove(); chatBusy = false; petAnim('idle');
   if (!r.ok) {
     if (chatSessionId) { chatSessionId = null; localStorage.removeItem('chatSessionId:' + selectedProvider); if (selectedProvider === 'claude') localStorage.removeItem('chatSessionId'); chatInput.value = message; addMsg('pet error', '이전 대화를 못 찾았어요. 다시 한 번 보내주세요!'); }
     else addMsg('pet error', '앗, 오류가 났어요: ' + (r.error || '알 수 없음'));
@@ -169,7 +222,7 @@ async function sendChat() {
 }
 $('#chat-send').addEventListener('click', sendChat);
 chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isComposing) sendChat(); });
-$('#chat-reset').addEventListener('click', () => { chatSessionId = null; localStorage.removeItem('chatSessionId:' + selectedProvider); if (selectedProvider === 'claude') localStorage.removeItem('chatSessionId'); chatLog.innerHTML = '<div class="empty">새 대화를 시작해요 🐾</div>'; });
+$('#chat-reset').addEventListener('click', () => { chatSessionId = null; localStorage.removeItem('chatSessionId:' + selectedProvider); if (selectedProvider === 'claude') localStorage.removeItem('chatSessionId'); chatLog.textContent = ''; chatLog.appendChild(el('div', 'empty', '새 대화를 시작해요')); });
 
 // ── 설정 ──
 $('#reset-image').addEventListener('click', async () => { try { await window.pet.deleteSavedImage(); } catch {} window.pet.settingsChanged('resetImage'); });
@@ -193,5 +246,5 @@ spotCheck.addEventListener('change', () => { localStorage.setItem('alertSpotligh
 $('#quit-btn').addEventListener('click', () => window.pet.quit());
 window.pet.getHome().then((home) => { $('#cwd-input').value = home; });
 // 메인이 '펫 우클릭으로 provider 전환' 등을 브로드캐스트하면 반영
-window.pet.onPetEvent((ev) => { if (ev.type === 'settings' && ev.key === 'selectedProvider') { const v = localStorage.getItem('selectedProvider') === 'codex' ? 'codex' : 'claude'; if (v !== selectedProvider) { providerSelect.value = v; providerSelect.dispatchEvent(new Event('change')); } } if (ev.type === 'shown') { refreshProcs(); const active = document.querySelector('.tab-body.active'); (active?.querySelector('input[type=text], textarea') || $('#chat-input')).focus(); } });
+window.pet.onPetEvent((ev) => { if (ev.type === 'settings' && ev.key === 'selectedProvider') { const v = localStorage.getItem('selectedProvider') === 'codex' ? 'codex' : 'claude'; if (v !== selectedProvider) setProvider(v); } if (ev.type === 'shown') { refreshProcs(); const active = document.querySelector('.tab-body.active'); (active?.querySelector('input[type=text], textarea') || $('#chat-input')).focus(); } });
 refreshProcs(); refreshUsage(false);

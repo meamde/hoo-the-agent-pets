@@ -855,6 +855,31 @@ async function listSessionsRows() {
 ipcMain.handle('list-sessions', () => listSessionsRows());
 // 폼 모드 전체 기본값: ~/.claude/session-pets-formmode/.default-on 파일이 있으면 표시 없는 폴더·세션도 폼 모드
 const FORM_DEFAULT_FILE = () => path.join(os.homedir(), '.claude', 'session-pets-formmode', '.default-on');
+// 이 세션이 폼 모드인지 (훅 HELPER_SRC와 같은 규칙: cwd·realpath에서 위로 가장 가까운 표시 → 없으면 전체 기본값).
+// Codex는 세션 id 표시(~/.codex/session-pets-formmode/<sid>·<sid>.off). 완료 펫 클릭 = 최종 보고 창 열기 여부에 쓴다.
+function formModeOn({ provider, sessionId, cwd } = {}) {
+  const def = fs.existsSync(FORM_DEFAULT_FILE());
+  if (provider === 'codex') {
+    if (!/^[\w-]+$/.test(sessionId || '')) return def;
+    const dir = path.join(os.homedir(), '.codex', 'session-pets-formmode');
+    if (fs.existsSync(path.join(dir, sessionId))) return true;
+    if (fs.existsSync(path.join(dir, sessionId + '.off'))) return false;
+    return def;
+  }
+  const dir = path.dirname(FORM_DEFAULT_FILE());
+  let real = cwd; try { real = fs.realpathSync(cwd); } catch {}
+  for (const base of [cwd, real]) {
+    if (!base) continue;
+    for (let cur = base; ; cur = path.dirname(cur)) {
+      const enc = cur.replace(/[^A-Za-z0-9]/g, '-');
+      if (fs.existsSync(path.join(dir, enc))) return true;
+      if (fs.existsSync(path.join(dir, enc + '.off'))) return false;
+      if (path.dirname(cur) === cur) break;
+    }
+  }
+  return def;
+}
+ipcMain.handle('form-mode-on', (_e, s) => { try { return formModeOn(s); } catch { return false; } });
 function setFormDefault(on) {
   const f = FORM_DEFAULT_FILE();
   if (on) { fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, 'on'); } else { try { fs.unlinkSync(f); } catch {} }
@@ -1543,8 +1568,17 @@ function renderFormHtml(form, ctx) {
   #cancel{background:transparent;color:var(--muted)}
   #cancelwork{background:transparent;color:var(--bad);border-color:#ebb7af}
   #cancelwork:disabled{opacity:.5;cursor:default}
-  #progress{display:none;margin:0 auto;max-width:1180px;padding:12px 32px 110px;white-space:pre-wrap;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:13px;color:#4a443e}
-  #progress.show{display:block}
+  /* 전송 진행: 로그 대신 진행 막대 + 한 줄 상태 (사용자 요청 2026-10 '로그 같은 게 떠서 이상해') */
+  footer .wrap{flex-wrap:wrap}
+  #sendstate{flex-basis:100%;display:flex;align-items:center;gap:12px;font-size:13.5px;color:var(--muted)}
+  #sendstate .pbar{flex:1;height:6px;border-radius:3px;background:var(--line);overflow:hidden;position:relative}
+  #sendstate .pbar i{position:absolute;top:0;bottom:0;left:0;width:35%;border-radius:3px;background:var(--accent);animation:slide 1.1s ease-in-out infinite}
+  #sendstate.ok .pbar i{width:100%;animation:none;background:var(--ok);transition:width .3s}
+  #sendstate.bad .pbar i{width:100%;animation:none;background:var(--bad)}
+  #sendstate.ok #sendmsg{color:var(--ok)} #sendstate.bad #sendmsg{color:var(--bad)}
+  #sendmsg{flex:none;max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  @keyframes slide{0%{left:-35%}100%{left:100%}}
+  #sendstate[hidden]{display:none}
 </style></head>
 <body>
   <header><div class="wrap"><h1>${escHtml(form.title || '세션 입력')}</h1><p>${escHtml(form.intro || '선택/입력 후 전송하면 이 세션이 이어서 작업합니다.')}</p></div></header>
@@ -1556,8 +1590,8 @@ function renderFormHtml(form, ctx) {
       <textarea id="extra" class="fin" rows="4" placeholder="예: 끝나면 테스트도 돌려 주세요 / README도 같이 고쳐 주세요"></textarea>
     </section>
   </main>
-  <pre id="progress"></pre>
   <footer><div class="wrap">
+    <div id="sendstate" hidden><div class="pbar"><i></i></div><span id="sendmsg"></span></div>
     <button id="cancel">닫기</button>
     <button id="cancelwork">작업 취소</button>
     <button id="send">전송하고 작업 진행 →<kbd>⌘↩</kbd></button>
@@ -1641,16 +1675,17 @@ function renderFormHtml(form, ctx) {
   document.addEventListener('input', (e) => { if (e.target.classList && e.target.classList.contains('fmanual')) e.target.classList.remove('need'); });
   document.addEventListener('input', () => { try { localStorage.setItem(DKEY, JSON.stringify(snapshot())); } catch (e) {} });
   const send = document.getElementById('send');
-  const prog = document.getElementById('progress');
+  const st = document.getElementById('sendstate'), stMsg = document.getElementById('sendmsg');
+  const progress = (msg, kind) => { st.hidden = false; st.className = kind || ''; stMsg.textContent = msg; setFoot(); };
   send.addEventListener('click', async () => {
     try { localStorage.setItem(DKEY, JSON.stringify(snapshot())); } catch (e) {}
     if (missingCustom()) return;
     send.disabled = true; send.textContent = '전송 중…';
-    prog.classList.add('show'); prog.textContent = '세션을 이어서 실행 중…\\n';
+    progress('세션에 전달하는 중…');
     let r; try { r = await window.sessionForm.submit({ id: CTX.id, answers: collect() }); }
     catch (e) { r = { ok:false, error: String((e && e.message) || e) }; }
     if (!r || !r.ok) {
-      prog.textContent += '\\n[오류] ' + ((r && r.error) || '전송 실패') + '\\n(입력은 저장돼 있어요. 다시 전송을 눌러도 됩니다.)';
+      progress('전송 실패: ' + ((r && r.error) || '알 수 없음') + ' · 입력은 저장돼 있어요', 'bad');
       send.disabled = false; send.textContent = '다시 전송';
     }
   });
@@ -1662,23 +1697,23 @@ function renderFormHtml(form, ctx) {
   const cw = document.getElementById('cancelwork');
   cw.addEventListener('click', async () => {
     cw.disabled = true; send.disabled = true; cw.textContent = '취소 전달 중…';
-    prog.classList.add('show'); prog.textContent = '작업 취소를 세션에 전달 중…\\n';
+    progress('작업 취소를 세션에 전달하는 중…');
     let r; try { r = await window.sessionForm.submit({ id: CTX.id, cancel: true }); }
     catch (e) { r = { ok:false, error: String((e && e.message) || e) }; }
     if (!r || !r.ok) {
-      prog.textContent += '\\n[오류] ' + ((r && r.error) || '전송 실패');
+      progress('전송 실패: ' + ((r && r.error) || '알 수 없음'), 'bad');
       cw.disabled = false; send.disabled = false; cw.textContent = '작업 취소';
     }
   });
-  window.sessionForm.onOutput(d => { prog.classList.add('show'); prog.textContent += d.chunk; prog.scrollIntoView({block:'end'}); });
+  // 단계 안내(step)만 한 줄로 보여 준다. 중계·헤드리스의 원시 출력은 표시하지 않는다
+  window.sessionForm.onOutput(d => { if (d.step) progress(d.step); });
   window.sessionForm.onDone(d => {
     if (d.code === 0) {
       try { localStorage.removeItem(DKEY); } catch (e) {}
-      prog.textContent += '\\n\\n✅ 세션에 전달했습니다. 잠시 후 이 창이 닫힙니다…';
-      prog.scrollIntoView({block:'end'});
+      progress('세션에 전달했어요 — 이 창은 곧 닫혀요', 'ok');
       setTimeout(() => window.sessionForm.cancel(), 1200); // cancel() = 창 닫기(close-form)
     } else {
-      prog.textContent += '\\n\\n⚠️ 종료 코드 ' + d.code + (d.error ? ' — ' + d.error : '') + '\\n(입력은 저장돼 있어요.)';
+      progress('전송 실패' + (d.error ? ': ' + d.error : ' (코드 ' + d.code + ')') + ' · 입력은 저장돼 있어요', 'bad');
       send.disabled = false; send.textContent = '다시 전송';
     }
   });
@@ -1722,7 +1757,7 @@ function sessionTranscriptFile(provider, sessionId, cwd) {
   const rows = cwd ? listSessionsForCwd(cwd) : [];
   return rows.length ? path.join(projectDir(cwd), rows[0].sessionId + '.jsonl') : null;
 }
-let reportWin = null;
+let reportWin = null, reportCtx = null;
 ipcMain.handle('open-report', (_e, { provider, sessionId, cwd, name } = {}) => {
   try {
     const file = sessionTranscriptFile(provider, sessionId, cwd);
@@ -1730,13 +1765,14 @@ ipcMain.handle('open-report', (_e, { provider, sessionId, cwd, name } = {}) => {
     const rep = provider === 'codex' ? report.codexReport(file) : report.claudeReport(file);
     if (!rep.text) return { ok: false, error: 'empty' };
     const title = name || (cwd ? path.basename(cwd) : '최종 보고');
+    reportCtx = { provider, sessionId, cwd, name: title };
     const htmlPath = path.join(app.getPath('userData'), 'report.html');
-    fs.writeFileSync(htmlPath, report.renderReportHtml({ ...rep, title, cwd: cwd ? cwd.replace(os.homedir(), '~') : '', provider }));
+    fs.writeFileSync(htmlPath, report.renderReportHtml({ ...rep, title, cwd: cwd ? cwd.replace(os.homedir(), '~') : '', provider, nonce: crypto.randomBytes(16).toString('base64') }));
     if (!reportWin || reportWin.isDestroyed()) {
       let fwa = { width: 1400, height: 1000 }; try { fwa = screen.getPrimaryDisplay().workArea; } catch {}
       reportWin = new BrowserWindow({
         width: Math.min(1000, fwa.width - 60), height: Math.min(920, fwa.height - 40), minWidth: 480, minHeight: 360, center: true,
-        title, backgroundColor: '#f7f5f2', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+        title, backgroundColor: '#f7f5f2', webPreferences: { preload: path.join(__dirname, 'report-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
       });
       // 본문 링크(http/https만 렌더됨)는 기본 브라우저로. 창 안 이동은 막는다
       reportWin.webContents.on('will-navigate', (e, url) => { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); });
@@ -1748,6 +1784,12 @@ ipcMain.handle('open-report', (_e, { provider, sessionId, cwd, name } = {}) => {
     return { ok: true };
   } catch (err) { return { ok: false, error: String(err.message || err) }; }
 });
+// 보고 창 아래 '추가 명령' → 그 세션에 그대로 전달 (패널 메시지와 같은 경로: 소켓 주입 → relay 폴백)
+ipcMain.handle('report-send', async (_e, text) => {
+  if (!reportCtx) return { ok: false, error: '보낼 세션을 몰라요' };
+  try { return await sendToSession({ ...reportCtx, text }); } catch (err) { return { ok: false, error: String(err.message || err) }; }
+});
+ipcMain.handle('report-close', () => { if (reportWin && !reportWin.isDestroyed()) reportWin.close(); return { ok: true }; });
 
 ipcMain.handle('close-form', () => { if (formWin && !formWin.isDestroyed()) formWin.close(); return { ok: true }; });
 
@@ -1866,7 +1908,7 @@ ipcMain.handle('submit-form', async (_e, { id, answers, cancel }) => {
   }
 
   const runRelay = (name) => {
-    send('form-output', { chunk: `‘${name}’ 세션(터미널)으로 전달 중…\n` });
+    send('form-output', { step: `‘${name}’ 세션으로 전달하는 중…` });
     const relay =
       `너는 사용자의 폼 답변을 그 사용자의 다른(살아있는) 세션에 전달하는 중계자다. ` +
       `SendMessage 도구로 '${name}' 세션에게, 아래 ===사이의 텍스트를 요약·변형 없이 그대로 보내라(===표시는 빼고). ` +
@@ -1874,22 +1916,18 @@ ipcMain.handle('submit-form', async (_e, { id, answers, cancel }) => {
     let child;
     try { child = spawn(CLAUDE_BIN, ['-p', '--output-format', 'text', '--', relay], { cwd, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch (err) { return { ok: false, error: String(err.message || err) }; }
-    child.stdout.on('data', d => send('form-output', { chunk: d.toString() }));
-    child.stderr.on('data', d => send('form-output', { chunk: d.toString(), stderr: true }));
     child.on('close', (code) => {
-      if (code === 0) { markFormDone(id, doneAnswers); send('form-output', { chunk: `\n✅ ‘${name}’ 세션 터미널로 전달했어요. 그 터미널에서 이어집니다.\n` }); }
+      if (code === 0) markFormDone(id, doneAnswers);
       send('form-done', { code, mode: 'relay', name });
     });
     child.on('error', (err) => send('form-done', { code: -1, error: String(err.message || err) }));
     return { ok: true, mode: 'relay', name };
   };
   const runHeadless = (sid, note) => {
-    send('form-output', { chunk: note });
+    send('form-output', { step: note });
     let child;
     try { child = spawn(CLAUDE_BIN, ['-p', '-r', sid, '--output-format', 'text', '--', prompt], { cwd, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch (err) { return { ok: false, error: String(err.message || err) }; }
-    child.stdout.on('data', d => send('form-output', { chunk: d.toString() }));
-    child.stderr.on('data', d => send('form-output', { chunk: d.toString(), stderr: true }));
     child.on('close', (code) => { if (code === 0) markFormDone(id, doneAnswers); send('form-done', { code, mode: 'headless' }); });
     child.on('error', (err) => send('form-done', { code: -1, error: String(err.message || err) }));
     return { ok: true, mode: 'headless', sessionId: sid };
@@ -1897,11 +1935,10 @@ ipcMain.handle('submit-form', async (_e, { id, answers, cancel }) => {
 
   // ⭐ 0순위: 소켓 직접 주입 (LLM/claude -p 없이 <1초, 그 세션 터미널에 즉시). 폼의 sessionId로 살아있는 pid 찾아 주입.
   if (form.sessionId) {
-    send('form-output', { chunk: '세션에 전달 중…\n' });
+    send('form-output', { step: '세션에 전달하는 중…' });
     const ok = await injectBySessionId(form.sessionId, prompt);
     if (ok) {
       markFormDone(id, doneAnswers);
-      send('form-output', { chunk: '✅ 세션 터미널로 전달했어요. 그 터미널에서 이어집니다.\n' });
       send('form-done', { code: 0, mode: 'socket' });
       return { ok: true, mode: 'socket' };
     }
@@ -1910,18 +1947,19 @@ ipcMain.handle('submit-form', async (_e, { id, answers, cancel }) => {
   // 1순위(폴백): sessionName으로 크로스세션 relay(claude -p, 터미널 표시)
   if (form.sessionName) return runRelay(form.sessionName);
   // 2순위(폴백): sessionId로 헤드리스 resume (정확, 터미널 X)
-  if (form.sessionId) return runHeadless(form.sessionId, `이 폼을 만든 세션(${form.sessionId.slice(0, 8)}…)으로 이어갑니다(헤드리스: 결과는 이 창에 표시)…\n`);
+  if (form.sessionId) return runHeadless(form.sessionId, '세션이 꺼져 있어 백그라운드로 이어서 실행하는 중…');
   // 3순위(구버전 폼): cwd로 살아있는 세션 이름을 찾아 전달, 없으면 최신 트랜스크립트로 헤드리스
-  send('form-output', { chunk: '살아있는 세션을 찾는 중…\n' });
+  send('form-output', { step: '살아있는 세션을 찾는 중…' });
   const name = await resolvePeerName(cwd);
   if (name) return runRelay(name);
   const sessions = listSessionsForCwd(cwd);
   if (!sessions.length) return { ok: false, error: '이어갈 세션(살아있는 세션·트랜스크립트)을 찾지 못했어요' };
-  return runHeadless(sessions[0].sessionId, '살아있는 세션을 못 찾아 헤드리스로 이어갑니다(터미널엔 안 보임)…\n');
+  return runHeadless(sessions[0].sessionId, '세션이 꺼져 있어 백그라운드로 이어서 실행하는 중…');
 });
 
 // 패널 "메시지 보내기": tty 주입(iTerm/Terminal 전용) 대신 크로스세션 메시징으로 아무 세션에나 전달(Warp 포함)
-ipcMain.handle('send-to-session', async (_e, { cwd, sessionId, text, provider }) => {
+ipcMain.handle('send-to-session', (_e, args) => sendToSession(args));
+async function sendToSession({ cwd, sessionId, text, provider }) {
   if (provider === 'codex') { try { return await codex.send(sessionId, text); } catch (err) { return { ok: false, error: err.message }; } }
   if (!text || !String(text).trim()) return { ok: false, error: '보낼 내용이 없어요' };
   // ⭐ 0순위: 소켓 직접 주입 (<1초). 펫이 넘긴 sessionId로 살아있는 pid 찾아 주입.
@@ -1940,7 +1978,7 @@ ipcMain.handle('send-to-session', async (_e, { cwd, sessionId, text, provider })
     child.on('close', (code) => { clearTimeout(timer); resolve(code === 0 ? { ok: true, name } : { ok: false, error: '전송 실패 (code ' + code + ')' }); });
     child.on('error', (err) => { clearTimeout(timer); resolve({ ok: false, error: String(err.message || err) }); });
   });
-});
+}
 
 // ── 사용량 (/usage) — 메인펫 HP바 + 사용량 탭 ──────────────
 // claude -p "/usage"는 콜드 스타트라 느리다 → 캐시하고 주기 갱신.

@@ -48,8 +48,10 @@ test('마크다운: 제목·중첩 목록·번호 목록·표·코드 블록, HT
   assert.ok(!/href="javascript/.test(h) && !/<img/.test(h));
 });
 
-test('보고 HTML: 스크립트 금지 CSP, 제목·요청 escape', () => {
-  const h = renderReportHtml({ title: '<x>', cwd: '~/p', provider: 'claude', prompt: '<s>', text: '끝', tsMs: Date.parse(ts) });
-  assert.match(h, /default-src 'none'/); assert.ok(!/<script/i.test(h));
+test('보고 HTML: nonce 맞는 스크립트 하나만(추가 명령 칸), 제목·요청 escape', () => {
+  const h = renderReportHtml({ title: '<x>', cwd: '~/p', provider: 'claude', prompt: '<s>', text: '<script>alert(1)</script>', tsMs: Date.parse(ts), nonce: 'abc123' });
+  assert.match(h, /default-src 'none'/); assert.match(h, /script-src 'nonce-abc123'/);
+  assert.equal((h.match(/<script/g) || []).length, 1); assert.match(h, /<script nonce="abc123">/);
+  assert.match(h, /id="cmd"/); assert.match(h, /Claude에게 이어서/);
   assert.match(h, /&lt;x&gt;/); assert.match(h, /&lt;s&gt;/);
 });

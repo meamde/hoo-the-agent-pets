@@ -64,15 +64,15 @@ app.whenReady().then(async () => {
     const pn = await openPage('panel.html', {}, 460, 520);
     const panelShot = async (name) => { const img = await pn.shot(); fs.writeFileSync(path.join(TMP, name), img.toPNG()); magick([path.join(TMP, name), '-trim', '+repage', '-bordercolor', BG, '-border', '20', path.join(OUT, name)]); console.log('📸', name); };
     await pn.js(`window.smoke.setRows(${JSON.stringify([
-      { id: 'claude:4101', provider: 'claude', pid: 4101, sessionName: 'web-app-a1', cwd: '/Users/dev/work/web-app-a1', tty: 'ttys002', cpu: 12.4, etime: '14:32', mode: 'working' },
-      { id: 'claude:4102', provider: 'claude', pid: 4102, sessionName: 'api-server-c7', cwd: '/Users/dev/work/api-server-c7', tty: 'ttys003', cpu: 0.2, etime: '8:10', mode: 'idle' },
-      { id: 'codex:1', provider: 'codex', transport: 'cli', pid: 5201, sessionId: 'd1a7f3e2-0000', sessionName: 'docs-site-e4', cwd: '/Users/dev/work/docs-site-e4', mode: 'working' },
-      { id: 'codex:2', provider: 'codex', transport: 'desktop', pid: null, sessionId: 'd2a7f3e2-0000', sessionName: 'data-pipeline-9f', cwd: '/Users/dev/work/data-pipeline-9f', mode: 'waiting' },
-      { id: 'claude:4105', provider: 'claude', pid: 4105, sessionName: 'mobile-app-b2', cwd: '/Users/dev/work/mobile-app-b2', tty: 'ttys005', cpu: 0.1, etime: '22:05', mode: 'waiting' },
-    ])}); document.querySelector('[data-tab="procs"]').click();`); await sleep(400); await panelShot('procs-tab.png');
-    await pn.js(`document.querySelector('[data-tab="settings"]').click()`); await panelShot('settings-tab.png');
-    await pn.js(`providerSelect.value = 'codex'; providerSelect.dispatchEvent(new Event('change')); document.querySelector('[data-tab="usage"]').click();`); await sleep(500); await panelShot('usage-tab-codex.png');
-    await pn.js(`providerSelect.value = 'claude'; providerSelect.dispatchEvent(new Event('change'));`); await sleep(500); await panelShot('usage-tab.png');
+      { id: 'claude:4101', provider: 'claude', pid: 4101, sessionName: 'web-app-a1', cwd: '/Users/dev/work/web-app-a1', tty: 'ttys002', cpu: 12.4, etime: '14:32', mode: 'working', task: 'router.ts 수정 중' },
+      { id: 'claude:4102', provider: 'claude', pid: 4102, sessionName: 'api-server-c7', cwd: '/Users/dev/work/api-server-c7', tty: 'ttys003', cpu: 0.2, etime: '8:10', mode: 'idle', alert: 'done', alertSince: Date.now() - 300000 },
+      { id: 'codex:1', provider: 'codex', transport: 'cli', pid: 5201, sessionId: 'd1a7f3e2-0000', sessionName: 'docs-site-e4', cwd: '/Users/dev/work/docs-site-e4', mode: 'working', task: '문서 빌드 확인 중' },
+      { id: 'codex:2', provider: 'codex', transport: 'desktop', pid: null, sessionId: 'd2a7f3e2-0000', sessionName: 'data-pipeline-9f', cwd: '/Users/dev/work/data-pipeline-9f', mode: 'idle' },
+      { id: 'claude:4105', provider: 'claude', pid: 4105, sessionName: 'mobile-app-b2', cwd: '/Users/dev/work/mobile-app-b2', tty: 'ttys005', cpu: 0.1, etime: '22:05', mode: 'idle', alert: 'form', alertSince: Date.now() - 120000 },
+    ])}); document.querySelector('.tab[data-tab="home"]').click();`); await sleep(600); await panelShot('home-tab.png');
+    await pn.js(`document.querySelector('.tab[data-tab="settings"]').click()`); await panelShot('settings-tab.png');
+    await pn.js(`setProvider('codex'); document.querySelector('.tab[data-tab="usage"]').click();`); await sleep(500); await panelShot('usage-tab-codex.png');
+    await pn.js(`setProvider('claude');`); await sleep(500); await panelShot('usage-tab.png');
     pn.win.destroy();
     // 5) 메인펫 + HP바
     const mp = await openPage('main-pet.html', {}, 360, 266);

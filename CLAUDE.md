@@ -30,7 +30,7 @@ git log --format=%B | grep -iE "회사명|사내프로젝트명"   # 커밋 메�
   - `lib/petwins.js` — 메인 측 **창 관리자**. 1초 세션 감지 루프(`deps.listSessions`=`listSessionsRows`) + 상태 판정(`sessionState`/`poll` = 옛 pet.js detectEvents 이식) → 세션마다 `PetWindow` 생성·`pet-event` 전송(working/done/waiting/idle/farewell/meta/settings/workarea). 메인펫 창·패널 창·헤일로 창·딤 창·메뉴 창도 여기서. 설정(haloOn/spotlightOn/hiddenDesktop)은 `userData/pets-settings.json`.
   - `pet-window.html/js` — 세션펫 창(280×200, `.spet` 72×110을 하단 중앙 고정). 옛 `SessionPet` 이식: 위치는 **스크린 좌표**(작업 영역 `wa`), 창 이동은 `petMove(id,x,y)`로 메인에 요청(창이 펫을 따라다님). 드래그는 `screenX/Y`. 상태는 메인이 보내고, 폼 폴링(`listForms`)·클릭·우클릭(메뉴 창 요청 `petMenu`)·이미지는 창이 직접. ⚠️ 렌더러 전역에 `pet`이라는 이름을 쓰면 preload의 `window.pet`과 충돌해 SyntaxError → `spet`.
   - `main-pet.html/js` — 메인펫 창(360×(펫높이+130)). 상태머신·드래그·말풍선·HP바·이미지. 클릭→`togglePanel`, 우클릭→provider 전환(localStorage+`settingsChanged`).
-  - `panel.html/js` + `styles/panel.css` — 패널 창(460×520, focusable, blur 시 닫힘; 파일 다이얼로그 중엔 `panel-dialog`로 억제). 목록 탭은 메인이 `list-sessions-view`로 `mode`를 실어줌.
+  - `panel.html/js` + `styles/panel.css` — 패널 창(460×520, focusable, blur 시 닫힘; 파일 다이얼로그 중엔 `panel-dialog`로 억제). **2026-10 시안 B로 개편**(사용자 선택): 머리말(부엉이·요약·Claude/Codex 분할 버튼) + 탭 본문 + 아래 탭바(홈·잡담·명령·사용량·설정, 선 아이콘 SVG `<symbol>`). 색은 토큰 + `prefers-color-scheme`로 macOS 다크/라이트를 따름(사용자 결정), 강조색은 `body[data-provider]`. **홈**(옛 목록 탭 대체) = 사용량 요약 2칸 + 확인 필요(폼·완료·입력 필요)/진행 중/쉬는 중 카드. 메인이 `list-sessions-view`로 `mode`·`task`·`alert`(form|done|wait)·`alertSince`를 실어줌. 카드 버튼(폼 열기·보고 보기·창 보기)은 `petAction(id,'open'|'report'|'focus')` → 메인이 그 펫 창에 `{type:'action'}` 전달 → 펫 창이 처리(알림 확인 포함). 카드를 누르면 창 보기·최종 보고·메시지·펫 숨기기·종료가 펼쳐짐. ⚠️ 탭 버튼과 본문이 둘 다 `data-tab`을 가지므로 테스트에선 `.tab[data-tab=…]`로 집을 것.
   - `halo.html`(600×600 링 3연타, 알림 중 펫 발 근처, 마우스 통과) · `dim.html`(작업 영역 전체 딤, `screen-saver` 레벨 -1 = 펫 아래·다른 앱 위) · `menu.html`(우클릭 메뉴, `?items=JSON`, blur로 닫힘)
   - `styles/pets.css` — 펫 공용 CSS(옛 pet.html에서 분리: 메인펫·HP바·말풍선·세션펫·몸짓 keyframes)
   - 모든 창: transparent·frameless·`setAlwaysOnTop(true,'screen-saver')`·모든 스페이스·`setIgnoreMouseEvents(true,{forward:true})` + 렌더러가 `.interactive` 위에서만 마우스 수신(`set-ignore-mouse`는 sender 창 기준).
@@ -41,6 +41,7 @@ git log --format=%B | grep -iE "회사명|사내프로젝트명"   # 커밋 메�
 - ~~`pet.html`~~ — 폐기(위 창 구조 참조). 스크린샷 생성기도 창 페이지별 캡처+magick 합성으로 교체
 - `preload.js` — IPC 브리지 (펫·메인펫·패널·메뉴 창 공용. `petReady/petMove/petAlert/petMenu/petAction/mainPetResize/togglePanel/hidePanel/panelEvent/settingsChanged/listSessionsView/setDesktopHidden/menuPick/menuSize/onPetEvent` 추가)
 - `form-preload.js` — 세션 폼 창(BrowserWindow) 전용 IPC 브리지 (`window.sessionForm.submit/cancel/onOutput/onDone`)
+- `report-preload.js` — 최종 보고 창 전용 IPC 브리지 (`window.report.send/close`)
 - `start.sh` — 개발 실행용 (`npx electron .` 백그라운드)
 - `build/icon.icns` — 앱 아이콘 (도트 어미 부엉이). `build/icon.html`(스쿼클 배경 + `DotSprites.paint` 24x, `../sprites.js` 상대 참조 — 레포 루트 기준 file://로 열어야 함)을 Electron `capturePage`로 1024 PNG → `sips`로 iconset → `iconutil -c icns`
 - `lib/codex.js` · `lib/codex-ipc.js` · `lib/codex-hooks.js` · `lib/codex-hook.py` — Codex 연동(CLI/세션 기록, 데스크톱 IPC 호환 계층, 훅 설치기/훅 원본). 1.1.0에서 추가. 개요는 README "Codex 지원" 절
@@ -194,6 +195,7 @@ git log --format=%B | grep -iE "회사명|사내프로젝트명"   # 커밋 메�
 - **폼 디자인(가독성)**: 문서형 밝은 테마 + 창 1240×min(1000, 작업 영역)·가운데, 폭 980px 이상이면 카드가 2단(왼쪽 `.cmain` = 흐름도·설명·표·제안, 오른쪽 `.ask` = 선택지, sticky)·좁으면 1단(사용자 선택: A 문서형 + C 2단, 2026-09). 요약(`summary`)·흐름도(`diagram`)·비교표(`table`)는 선택 필드 — 작성 지시문에서 적극 쓰라고 안내(글이 길다는 피드백). 카드 = 번호·종류 칩 → 제목 → 설명(`rich()`: escape 후 `코드`·**굵게**·빈 줄 문단만 허용) → 💡 제안 → 질문 라벨 + 선택지 카드(`.opt`, `:has(input:checked)` 강조, `input.default`에 '추천' 배지, 끝에 '✏️ 직접 입력' 선택지 = 값 `FORM_CUSTOM`) → 아래 텍스트 칸. 칸은 평소 '첨언(선택)' → 답 `{choice, note}`(선택대로 처리하되 참고), '직접 입력'을 고르면 칸 이름이 '직접 입력'으로 바뀌고 답 `{custom}`(비어 있으면 전송 차단). 첨언이 없으면 답은 선택값 그대로(하위 호환). `formatAnswers`가 세 경우를 구분해 문구화. 본문 서식(`rich`/`inline`): 백틱 코드는 먼저 떼어 두고 escape → camelCase·snake_case·`a.b` 체인·`key=value`·`fn()`은 자동 코드 글꼴(버전 번호 `v1.2.3`은 제외) → 줄바꿈 없는 110자 넘는 문단은 문장별 • 목록. 선택지 끝 괄호 부연은 `.osub` 작은 줄(값은 원문). 작성 지시문(`FORM_INSTR`)에도 '한 줄 한 요점·백틱' 가이드. ⚠️ `FORM_INSTR`는 JS 템플릿 문자열(HELPER_SRC) 안이라 백틱은 `\``로 이스케이프. ⌘↩ 전송. 답 수집은 `.card[data-id]`·`[data-t]`·`.fmanual` 구조에 의존하므로 마크업을 바꿀 때 유지할 것. README `form.png`는 `test/screenshots.cjs`가 가상 폼으로 생성.
 - **추가 요청 칸(2026-09)**: 모든 질문 카드 아래 `.extra-card`(점선) `#extra` 텍스트 칸 = 질문 외에 더 시킬 일. 답에 `__extra`로 담기고 `formatAnswers`가 맨 끝에 `■ 추가 요청` 절로 붙인다(비우면 생략). 초안 저장·복원 포함. ⚠️ 이 카드도 `.card`라, 질문 카드를 도는 코드는 전부 `main .card[data-id]`로 좁혔다(안 그러면 답에 `"undefined": null`이 끼었음).
 - **작업 취소 버튼**: 폼을 보니 그 작업 자체가 불필요했던 경우를 위해 footer에 **[작업 취소]**(빨강). 누르면 `submit-form`에 `{cancel:true}` → main이 답변 대신 `formatCancel(form)`(진행 중 작업 중단·대기 지시)을 **같은 라우팅으로 세션에 전달**. `done/`엔 `{__cancelled:true}`로 기록. footer는 [닫기](창만 닫음)·[작업 취소]·[전송하고 작업 진행] 3버튼.
+- **전송 진행 표시(2026-10, 사용자 요청 '로그 같은 게 떠서 이상해')**: 폼·보고 창 모두 로그 대신 footer 위 **진행 막대 + 한 줄 상태**(`#sendstate`/`progress(msg, 'ok'|'bad')`). 서버는 단계 안내만 `form-output {step}`으로 보내고, relay·헤드리스의 원시 stdout/stderr는 창에 보내지 않는다.
 - **전송 후 자동 닫기**: `form-done`(code 0) 수신 시 성공 문구를 잠깐 보여준 뒤 **1.2초 후 폼 창 자동 close**(`sessionForm.cancel()`=close-form). 실패 시엔 닫지 않고 입력 보존(초안 localStorage 유지) + [다시 전송].
 - **SendMessage는 이름만 받고 session_id는 못 받는다**(도구 제약). 그래서 정확 배달 = 헤드리스(sid) 또는 "폼에 기록된 이름"으로 relay. 이 둘을 조합.
 
@@ -225,10 +227,12 @@ git log --format=%B | grep -iE "회사명|사내프로젝트명"   # 커밋 메�
 
 ## 최종 보고 보기 (`lib/report.js`, 2026-10)
 
-완료 알림(🎉 작업 완료! (클릭)) 펫을 클릭하거나 우클릭 → '📝 최종 보고 보기'를 누르면, 그 세션의 마지막 턴 답변을 폼 창과 같은 밝은 문서형 창으로 연다(`open-report` IPC, 창 하나 재사용).
+완료 알림(🎉 작업 완료! (클릭)) 펫을 클릭하거나(폼 모드 세션) 우클릭 → '📝 최종 보고 보기'를 누르면, 그 세션의 마지막 턴 답변을 폼 창과 같은 밝은 문서형 창으로 연다(`open-report` IPC, 창 하나 재사용).
 - **Claude**: `<sid>.jsonl`(cwd 인코딩 폴더 → 없으면 모든 프로젝트 폴더에서 같은 이름 → sid 모르면 cwd의 최신 세션) 꼬리 1MB에서 **마지막 도구 호출 뒤의 assistant 텍스트** + 그 턴의 사람 프롬프트(`isMeta`·`<system-reminder>` 등은 건너뜀). 도구로 끝난 턴이면 그 턴의 마지막 글.
 - **Codex**: rollout에서 마지막 요청 뒤의 assistant 메시지(`commentary` 제외). 새 형식엔 `user_message` 이벤트가 없어 user 메시지 항목의 `## My request:` 뒤를 요청으로 쓴다.
-- 렌더: 마크다운 일부(제목·중첩 목록·번호 목록·표·코드 블록·인용·구분선·`코드`·**굵게**·http 링크). escape 먼저 → XSS 안전, 창에 스크립트 없음(CSP `default-src 'none'`), 링크는 `shell.openExternal`. 테스트 `test/report.test.cjs`.
+- 렌더: 마크다운 일부(제목·중첩 목록·번호 목록·표·코드 블록·인용·구분선·`코드`·**굵게**·http 링크). escape 먼저 → XSS 안전, 링크는 `shell.openExternal`. 테스트 `test/report.test.cjs`.
+- **추가 명령 칸(2026-10)**: 창 아래 고정 입력칸 + [닫기]·[전송](⌘↩, 빈 칸이면 Esc=닫기). `report-preload.js`(`window.report.send/close`) → `report-send` IPC가 창을 열 때 기억한 `reportCtx`(provider·sessionId·cwd)로 `sendToSession`(패널 메시지와 같은 경로: 소켓 주입 → relay 폴백) → 성공 1.2초 뒤 자동 닫기. 스크립트는 이 하나뿐이고 CSP `script-src 'nonce-…'`(열 때마다 새 nonce)라 본문에 섞인 `<script>`는 escape되고 돌지도 않는다.
+- **폼 모드 연동(2026-10, 사용자 요청)**: 완료 펫 클릭으로 보고 창이 열리는 건 **그 세션이 폼 모드일 때만**(`formModeOn` = 훅과 같은 규칙: 가장 가까운 `<enc>`/`<enc>.off` → `.default-on`, Codex는 `<sid>`/`<sid>.off`). 끈 세션은 예전처럼 클릭=확인만. 우클릭 '최종 보고 보기'·패널 '보고 보기'는 명시적 요청이라 항상 연다. 설정 설명도 '입력 폼·최종 보고'로.
 
 ## 패키징 (.app)
 

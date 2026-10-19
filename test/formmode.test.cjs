@@ -43,3 +43,19 @@ test('/session-form: 기본값 켜짐에서 off는 .off 표시, on은 표시 복
   assert.ok(!fs.existsSync(path.join(e.fm, enc(e.proj) + '.off')), '기본값이 꺼져 있으면 .off를 만들 필요 없음');
   assert.equal(injected(e, e.proj), false);
 });
+
+test('앱 쪽 formModeOn(완료 펫 클릭 → 보고 창 여부)은 훅과 같은 결론', () => {
+  const e = setup(), formModeOn = require('vm').runInContext('formModeOn', h.context);
+  const prev = process.env.HOME; process.env.HOME = e.home;
+  try {
+    const same = (cwd) => assert.equal(formModeOn({ provider: 'claude', cwd }), injected(e, cwd), cwd);
+    same(e.proj); same(e.sub);
+    fs.writeFileSync(path.join(e.fm, '.default-on'), 'on'); same(e.proj); same(e.sub);
+    fs.writeFileSync(path.join(e.fm, enc(e.proj) + '.off'), ''); same(e.proj); same(e.sub);
+    fs.writeFileSync(path.join(e.fm, enc(e.sub)), ''); same(e.proj); same(e.sub);
+    // Codex: 세션 id 표시 → 없으면 공용 기본값
+    const cfm = path.join(e.home, '.codex', 'session-pets-formmode'); fs.mkdirSync(cfm, { recursive: true });
+    assert.equal(formModeOn({ provider: 'codex', sessionId: 'abc-1' }), true);
+    fs.writeFileSync(path.join(cfm, 'abc-1.off'), ''); assert.equal(formModeOn({ provider: 'codex', sessionId: 'abc-1' }), false);
+  } finally { process.env.HOME = prev; }
+});

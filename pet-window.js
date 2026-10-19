@@ -229,7 +229,8 @@ class SessionPet {
     if (this.state === 'bye') return;
     if (this.pendingForm) { window.pet.openForm(this.pendingForm.id); return; }
     if (this.working) return;
-    if (this.sticky === 'done') this.openReport(); // 완료 알림 클릭 = 최종 보고 보기 + 확인 처리
+    // 완료 알림 클릭 = 확인 처리 + (폼 모드 세션이면) 최종 보고 창. 폼 모드 끈 세션은 예전처럼 확인만 (설정 '폼 모드' 연동)
+    if (this.sticky === 'done') window.pet.formModeOn({ provider: this.provider, sessionId: this.sessionId, cwd: this.cwd }).then(on => { if (on) this.openReport(); }).catch(() => {});
     if (this.sticky) this.goIdle();
   }
   farewell() { this._dragging = false; this.sticky = null; this.working = false; this.clearAlert(); this.enter('bye', 0); this.showBubble('👋 안녕~'); this.render(); }
@@ -282,6 +283,12 @@ window.pet.onPetEvent((ev) => {
     return;
   }
   if (!spet) return;
+  if (ev.type === 'action') { // 패널 홈 카드 버튼
+    if (ev.action === 'open') { if (spet.pendingForm || spet.sticky) spet.onClick(); else spet.openReport(); }
+    else if (ev.action === 'report') { spet.openReport(); if (spet.sticky === 'done') spet.goIdle(); }
+    else if (ev.action === 'focus') { spet.focusWindow(); if (spet.sticky === 'wait') spet.goIdle(); }
+    return;
+  }
   if (ev.type === 'workarea') { wa = ev.wa; spet.ax = clampX(spet.ax); if (!spet.inAir()) spet.ay = groundY(); spet.render(); }
   else if (ev.type === 'meta') { Object.assign(spet, ev.meta); spet.setName(ev.meta.name); spet.el.dataset.desktop = String(spet.isDesktop()); }
   else if (ev.type === 'working') spet.setWorking(ev.task, ev.taskKind);
