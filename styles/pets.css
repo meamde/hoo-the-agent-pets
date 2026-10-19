@@ -101,6 +101,25 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* ── 사용량 초기화 연출(메인펫): 기 모으기 ── main-pet.js chargeUp() */
+  .charge-layer { position: absolute; inset: 0; pointer-events: none; z-index: 3; }
+  .charge-dot { position: absolute; width: 7px; height: 7px; margin: -3px 0 0 -3px; border-radius: 50%;
+    background: #fff6c2; box-shadow: 0 0 6px 2px #ffd34d, 0 0 14px 4px rgba(255,190,60,.55); opacity: 0;
+    animation: charge-in 1.1s cubic-bezier(.55,0,.9,.45) both; }
+  .charge-dot.big { width: 11px; height: 11px; margin: -5px 0 0 -5px; }
+  @keyframes charge-in { 0% { opacity: 0; transform: translate(var(--fx), var(--fy)) scale(.6); } 15% { opacity: 1; } 85% { opacity: 1; } 100% { opacity: 0; transform: translate(0, 0) scale(.3); } }
+  /* 모이는 동안 금빛 기운이 점점 커지며 맥동, 다 모이면 번쩍 */
+  #pet.charging #sprite-wrap { position: relative; }
+  #pet.charging #sprite-wrap::before { content: ""; position: absolute; left: 50%; top: 55%; width: 150%; height: 120%; transform: translate(-50%, -50%); border-radius: 50%;
+    background: radial-gradient(circle, rgba(255,240,170,.9) 0%, rgba(255,205,80,.55) 35%, rgba(255,170,40,.18) 58%, rgba(255,170,40,0) 72%); animation: charge-aura 1.9s ease-in forwards; pointer-events: none; z-index: -1; }
+  @keyframes charge-aura { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.4); } 70% { opacity: .9; transform: translate(-50%, -50%) scale(1); } 85% { transform: translate(-50%, -50%) scale(.92); } 100% { opacity: 1; transform: translate(-50%, -50%) scale(1.05); } }
+  #pet.charged #sprite-wrap::before { animation: charge-burst .9s ease-out forwards; }
+  @keyframes charge-burst { 0% { opacity: 1; transform: translate(-50%, -50%) scale(1); filter: brightness(1.6); } 100% { opacity: 0; transform: translate(-50%, -50%) scale(2.2); } }
+  #pet.charged .msprite { animation: charge-pop .5s ease-out 1 !important; }
+  @keyframes charge-pop { 0% { transform: scaleY(1); filter: brightness(1.8) drop-shadow(0 0 8px #ffd34d); } 40% { transform: scaleY(1.12); } 100% { transform: scaleY(1); filter: brightness(1); } }
+  #pet.charging .hpfill { transition: width 1.6s ease-in-out, background .6s; }
+  #pet.charging #hpbars { filter: drop-shadow(0 0 6px rgba(255,211,77,.9)); }
+
   @keyframes pulse {
     0%,100% { transform: scale(1); }
     50%     { transform: scale(1.18); background: #ff8a5c; }

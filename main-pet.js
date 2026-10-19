@@ -123,8 +123,9 @@ function drainNotify() { if (!notifyQueue.length) { notifying = false; return; }
 // ── HP바 (사용량) ──
 function usageColor(pct) { return pct >= 90 ? '#e0453a' : pct >= 75 ? '#f5a623' : pct >= 50 ? '#e6c229' : '#57c060'; }
 function setHpBar(fillId, pctId, u) { const f = $('#' + fillId), p = $('#' + pctId); if (!u || typeof u.pct !== 'number') { f.style.width = '0%'; f.style.background = '#57c060'; p.textContent = '–'; return; } f.style.width = Math.max(0, Math.min(100, u.pct)) + '%'; f.style.background = usageColor(u.pct); p.textContent = u.pct + '%'; }
-let usageSeq = 0;
+let usageSeq = 0, lastUsageAt = 0, lastActivity = Date.now(), resetTimer = null;
 async function refreshUsage(force) {
+  lastUsageAt = Date.now();
   const provider = localStorage.getItem('selectedProvider') === 'codex' ? 'codex' : 'claude';
   const bars = $('#hpbars'); bars.dataset.provider = provider;
   const icon = $('#usage-provider-icon'); icon.src = provider === 'codex' ? 'assets/codex.png' : 'assets/claude.png';
@@ -134,9 +135,48 @@ async function refreshUsage(force) {
   const labels = document.querySelectorAll('#hpbars .hplbl');
   const hoursLabel = (w, dflt) => { const m = w && w.minutes; if (!m) return dflt; if (m >= 10080) return '주간'; if (m >= 1440) return Math.round(m / 1440) + 'd'; return Math.round(m / 60) + 'h'; };
   labels[0].textContent = hoursLabel(u?.session, '5h'); labels[1].textContent = hoursLabel(u?.weekAll, '주간');
+  const week = u && (u.weekAll || (u.weeks && u.weeks.find(w => /all models/i.test(w.model))));
+  // 초기화 감지: 한 구간 안에서 사용량은 줄지 않으므로, 직전 값보다 3%p 넘게 줄면 초기화된 것
+  const resets = [['session', u && u.session], ['week', week]].filter(([k, w]) => detectReset(provider, k, w));
   setHpBar('hp-session', 'hp-session-pct', u && u.session);
-  setHpBar('hp-week', 'hp-week-pct', u && (u.weekAll || (u.weeks && u.weeks.find(w => /all models/i.test(w.model)))));
+  setHpBar('hp-week', 'hp-week-pct', week);
+  if (resets.length) chargeUp(resets.map(([k]) => k), labels);
+  // 가장 가까운 초기화 시각 직후에 다시 확인 (12시간 안쪽만 예약)
+  clearTimeout(resetTimer);
+  const next = [u && u.session, week].map(w => w && w.resetAt).filter(t => t && t > Date.now() && t - Date.now() < 12 * 3600 * 1000).sort((a, b) => a - b)[0];
+  if (next) resetTimer = setTimeout(() => { if (!powerPaused) refreshUsage(true); }, next - Date.now() + 45000);
 }
+// 사용량 기록(공급자·구간별)과 비교. 값이 없으면(초기화 직후 /usage에 줄이 잠깐 빠짐) 기록을 그대로 둔다 → 다음에 0%가 오면 잡힌다
+function detectReset(provider, kind, w) {
+  if (!w || typeof w.pct !== 'number') return false;
+  const key = 'usageLast:' + provider + ':' + kind; let prev = null;
+  try { prev = JSON.parse(localStorage.getItem(key) || 'null'); } catch {}
+  try { localStorage.setItem(key, JSON.stringify({ pct: w.pct, at: Date.now() })); } catch {}
+  return !!(prev && typeof prev.pct === 'number' && prev.pct - w.pct > 3);
+}
+// ── 사용량 초기화 연출: 기 모으기 ──
+// 주변에서 빛 알갱이가 펫으로 빨려 들어오고(1.6초) → 금빛 기운이 감싸며 HP바가 천천히 비워짐 → 번쩍 터지며 말풍선. 약 3.5초 뒤 원래대로(무한 반복 없음)
+function chargeUp(kinds, labels) {
+  if (powerPaused || petEl.classList.contains('charging')) return;
+  const box = petEl.getBoundingClientRect(), cx = box.width / 2, cy = box.height * 0.55;
+  const layer = document.createElement('div'); layer.className = 'charge-layer'; petEl.appendChild(layer);
+  for (let i = 0; i < 26; i++) {
+    const a = (i / 26) * Math.PI * 2 + Math.random() * 0.3, r = 95 + Math.random() * 60;
+    const p = document.createElement('i'); p.className = 'charge-dot' + (i % 3 === 0 ? ' big' : '');
+    p.style.left = cx + 'px'; p.style.top = cy + 'px';
+    p.style.setProperty('--fx', Math.round(Math.cos(a) * r) + 'px'); p.style.setProperty('--fy', Math.round(Math.sin(a) * r * 0.75) + 'px');
+    p.style.animationDelay = (Math.random() * 0.7).toFixed(2) + 's'; layer.appendChild(p);
+  }
+  petEl.classList.add('charging');
+  const prevAnim = (petEl.className.match(/anim-(\w+)/) || [])[1] || 'idle'; setAnim('drag'); // 눈 크게 뜨고 날개 퍼덕 = 기를 받는 자세
+  setTimeout(() => {
+    petEl.classList.add('charged'); setAnim(prevAnim);
+    const names = kinds.map(k => k === 'session' ? (labels[0].textContent || '5h') : (labels[1].textContent || '주간'));
+    say('⚡ ' + names.join('·') + ' 사용량이 초기화됐어요! 기운 충전 완료 💪', 5000);
+  }, 1900);
+  setTimeout(() => { petEl.classList.remove('charging', 'charged'); layer.remove(); }, 3600);
+}
+window.chargeUp = chargeUp; // 테스트·스크린샷용
 
 // ── 이미지 (pet-window.js와 같은 배경제거·트림) ──
 function processImage(dataUrl) {
@@ -174,7 +214,9 @@ window.pet.onPetEvent(async (ev) => {
     wa = ev.wa; S.ax = clampX(wa.x + Math.random() * (wa.width - S.size));
     await initSprite(); S.ay = ground(); applySize(); render();
     started = true; S.stateUntil = performance.now() + 10000 + Math.random() * 50000; wakeLoop();
-    refreshUsage(false); setInterval(() => { if (!powerPaused) refreshUsage(false); }, 15 * 60 * 1000); // 사용량은 15분마다(claude -p /usage는 한 번에 수 초 CPU), 패널 열 때는 즉시
+    // 사용량 확인(2026-10): 세션이 일하는 동안엔 5분마다(사용량은 일할 때만 오른다), 다 쉬면 30분마다.
+    // 그리고 초기화 시각 직후(+45초)에 한 번 더 → 초기화 연출이 정기 확인을 기다리지 않고 바로 뜬다. 패널 사용량 탭을 열면 즉시
+    refreshUsage(false); setInterval(() => { if (powerPaused) return; const busy = Date.now() - lastActivity < 6 * 60 * 1000; if (busy || Date.now() - lastUsageAt > 30 * 60 * 1000) refreshUsage(false); }, 5 * 60 * 1000);
     setTimeout(() => say('안녕하세요! 클릭하면 메뉴가 열려요 🐾', 4000), 800);
     return;
   }
@@ -185,6 +227,8 @@ window.pet.onPetEvent(async (ev) => {
   else if (ev.type === 'main-state') { S.working = !!ev.working; S.procBusy = !!ev.procBusy; if (S.state === 'idle') setAnim(S.working ? 'work' : 'idle'); }
   else if (ev.type === 'anim') { if (S.state === 'idle') setAnim(ev.name); }
   else if (ev.type === 'panel') { S.panelOpen = !!ev.open; }
+  else if (ev.type === 'activity') { lastActivity = Date.now(); } // 어느 세션이 작업을 시작함 → 사용량 확인을 촘촘히
+  else if (ev.type === 'charge-preview') { chargeUp(['session'], document.querySelectorAll('#hpbars .hplbl')); } // 연출 미리보기(패널·SIGUSR2)
   else if (ev.type === 'power') setPowerPaused(ev.paused);
   else if (ev.type === 'settings') {
     S.size = Number(localStorage.getItem('petSize')) || 128; S.flip = localStorage.getItem('petFlip') === '1'; S.bgRemove = localStorage.getItem('bgRemove') !== '0';

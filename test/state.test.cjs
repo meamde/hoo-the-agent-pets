@@ -26,3 +26,15 @@ test('아무 신호도 없으면 CPU 폴백', () => {
   assert.equal(S({ cpusec: 10.5 }, t, NOW), 'working');
   assert.equal(S({ cpusec: 10 }, { mode: 'idle', cpusec: 10, lastAdvance: 0 }, NOW), 'idle');
 });
+
+test('사용량: 초기화 시각 해석(날짜 있음/없음), 주간 전체 줄 파싱', () => {
+  const { harness } = require('./main-harness.cjs'); const ctx = harness().context; const vm = require('vm');
+  const parseResetAt = vm.runInContext('parseResetAt', ctx), parseUsage = vm.runInContext('parseUsage', ctx);
+  const now = new Date(2026, 9, 19, 19, 40).getTime();
+  assert.equal(new Date(parseResetAt('Oct 20 at 1:10am (Asia/Seoul)', now)).toISOString(), new Date(2026, 9, 20, 1, 10).toISOString());
+  assert.equal(new Date(parseResetAt('5pm (Asia/Seoul)', now)).toISOString(), new Date(2026, 9, 20, 17, 0).toISOString()); // 이미 지난 시각 → 다음 날
+  assert.equal(new Date(parseResetAt('Jan 2 at 9am', now)).getFullYear(), 2027); // 해 넘김
+  assert.equal(parseResetAt('곧', now), null);
+  const u = parseUsage('Current session: 17% used · resets Oct 20 at 1:10am (Asia/Seoul)\nCurrent week (all models): 24% used · resets Oct 23 at 6am (Asia/Seoul)\n');
+  assert.equal(u.weekAll.pct, 24); assert.ok(u.session.resetAt > 0 && u.weekAll.resetAt > u.session.resetAt);
+});

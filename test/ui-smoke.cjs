@@ -39,6 +39,12 @@ app.whenReady().then(async () => {
     const m2 = await m.js(`(() => { const p = document.getElementById('pet'); p.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, screenX: 10, screenY: 10 })); document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, screenX: 10, screenY: 10 }));
       return { bubble: document.getElementById('bubble').textContent, install: window.smoke.sent().some(s => s[0] === 'install-update') }; })()`);
     if (!/9\.9\.9/.test(m2.bubble) || !m2.install) throw Error('update notice failed ' + JSON.stringify(m2));
+    // 사용량 초기화 연출: 직전 기록(97%)보다 크게 줄면(42%) 기 모으기 + 말풍선
+    const m3 = await m.js(`(async () => { localStorage.setItem('usageLast:claude:session', JSON.stringify({ pct: 97 })); localStorage.setItem('usageLast:claude:week', JSON.stringify({ pct: 27 }));
+      await refreshUsage(true); const charging = document.getElementById('pet').classList.contains('charging'), dots = document.querySelectorAll('.charge-dot').length;
+      await new Promise(r => setTimeout(r, 2100)); const bubble = document.getElementById('bubble').textContent;
+      await refreshUsage(true); const again = document.querySelectorAll('.charge-dot').length; return { charging, dots, bubble, again }; })()`);
+    if (!m3.charging || m3.dots < 10 || !/초기화/.test(m3.bubble)) throw Error('usage reset effect failed ' + JSON.stringify(m3));
     if (m.errors.length) throw Error('main console errors: ' + m.errors.join(' | '));
     // 3) 패널
     const pn = await open('panel.html', {}, 460, 520);

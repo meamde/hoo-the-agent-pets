@@ -160,9 +160,11 @@ git log --format=%B | grep -iE "회사명|사내프로젝트명"   # 커밋 메�
 
 메인펫 머리 위에 게임 HP바처럼 2줄(`5h` 세션 / `주간`)로 Claude 구독 사용량을 표시하고, 패널 "📊 사용량" 탭에 상세를 보여준다.
 - **소스**: `claude -p "/usage"` stdout 파싱(`parseUsage`). `Current session: N% used · resets …`, `Current week (all models|Fable|…): N%`, `Last 24h/7d · N requests · M sessions`.
-- **IPC**: `get-usage`(force) — `fetchUsage`가 `/usage` 실행(콜드 스타트 7~14초라 **60초 캐시** + inflight 중복 방지). HP바는 시작 시 1회 + **5분 주기**(`refreshUsage(false)`), 탭 열 때 `refreshUsage(true)` 강제 갱신.
+- **IPC**: `get-usage`(force) — `fetchUsage`가 `/usage` 실행(콜드 스타트 7~14초라 **60초 캐시** + inflight 중복 방지). HP바는 시작 시 1회 + 활동 기반 주기(아래 '사용량 확인 주기'), 탭 열 때 `refreshUsage(true)` 강제 갱신.
 - **HP바**(`#hpbars`, 메인펫 `#pet` 위 절대배치): `5h`=세션, `주간`=all models 주간. `usageColor(pct)`로 게이지 색(≥90 빨강/≥75 주황/≥50 노랑/그외 초록). 세션 리셋 직후엔 `/usage`에 세션 라인이 잠깐 없어 `–`로 뜰 수 있음(다음 갱신에 0%로).
 - **Codex 사용량**(`lib/codex.js selectUsageWindows`): `account/rateLimits/read`의 `rateLimitsByLimitId`는 **버킷이 둘 이상**(실측: `codex`=primary 300분·secondary 10080분, `base_model_inference`(gpt-reserve)=primary 10080분). 펼친 배열 [0],[1]을 세션/주간으로 쓰면 키 순서에 따라 HP바 두 줄이 모두 "5h"가 된다(실측 버그) → `codex` 버킷 primary(<1일)=세션, secondary=주간으로 고정, 나머지 버킷은 탭 `windows`에만. HP바 라벨은 `minutes`로 도출(300→5h, 10080→주간).
+- **초기화 연출(2026-10, 사용자 요청 '기가 모이게')**: `main-pet.js detectReset` — 공급자·구간(세션/주간)별 직전 값을 localStorage(`usageLast:<provider>:<kind>`)에 두고, 3%p 넘게 줄면 초기화로 본다(한 구간 안에서 사용량은 줄지 않음). 값이 빠진 응답(초기화 직후 `–`)은 기록을 안 바꿔 다음 0%에서 잡힌다. `chargeUp`: 빛 알갱이 26개가 펫으로 빨려 들고(`.charge-dot`), 금빛 기운(`#sprite-wrap::before`)이 커지며 날개 퍼덕(drag 몸짓), 1.9초에 번쩍 터지며 말풍선 '⚡ 5h 사용량이 초기화됐어요!', 3.6초 뒤 정리(무한 반복 없음). 미리보기: 패널 사용량 탭 '초기화 연출 보기' 또는 `kill -USR2 <Hoo pid>`. UI 스모크에 포함.
+- **사용량 확인 주기(2026-10, '15분은 너무 길다')**: 세션이 일하는 동안(펫이 working으로 바뀌면 메인이 `activity` 이벤트, 6분 유지) 5분마다, 다 쉬면 30분마다(사용량은 일할 때만 오르므로). 그리고 `/usage`의 `resets Oct 20 at 1:10am (Asia/Seoul)`을 `parseResetAt`으로 읽어 **가장 가까운 초기화 시각 +45초에 한 번 더** 확인 → 초기화 연출이 1분 안에 뜬다(Codex는 `resetsAt` 그대로). ⚠️ `parseUsage`의 `weekAll`은 괄호가 두 번 escape돼 늘 null이었다(HP바는 weeks 폴백으로 동작) — 수정.
 - **탭**(`renderUsageTab`): 세션(5h) + 주간 모델별(전체·Fable 등) 게이지 + 24h/7d 요약. DOM API로 렌더(문자열 innerHTML 금지 — XSS/안정성).
 
 ## 세션 폼 (docs/form) — 입력 필요 항목을 펫이 폼으로 띄우고, 답을 세션에 되돌림

@@ -2022,21 +2022,31 @@ async function sendToSession({ cwd, sessionId, text, provider }) {
 let usageCache = { at: 0, data: null };
 let usageInflight = null;
 
+// "Oct 20 at 1:10am (Asia/Seoul)" / "5pm (Asia/Seoul)" → 초기화 시각(ms). 시간대는 이 맥의 시간대로 본다(/usage가 로컬 시간대로 적음).
+// 메인펫이 이 시각 직후에 사용량을 다시 확인해 초기화 연출을 바로 띄운다(정기 확인을 기다리지 않게)
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+function parseResetAt(str, now = Date.now()) {
+  const m = String(str || '').match(/(?:([A-Z][a-z]{2})\s+(\d{1,2})\s+at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i); if (!m) return null;
+  const d = new Date(now); d.setSeconds(0, 0); d.setHours((+m[3] % 12) + (/pm/i.test(m[5]) ? 12 : 0), +(m[4] || 0));
+  if (m[1]) { const mon = MONTHS.indexOf(m[1]); if (mon < 0) return null; d.setMonth(mon, +m[2]); if (d.getTime() < now - 2 * 86400000) d.setFullYear(d.getFullYear() + 1); }
+  else if (d.getTime() <= now) d.setDate(d.getDate() + 1);
+  return d.getTime();
+}
 function parseUsage(text) {
   const grab = (label) => {
     const m = text.match(new RegExp(label.replace(/[()]/g, '\\$&') + ':\\s*(\\d+)%\\s*used\\s*·\\s*resets\\s*(.+)'));
-    return m ? { pct: +m[1], resets: m[2].trim() } : null;
+    return m ? { pct: +m[1], resets: m[2].trim(), resetAt: parseResetAt(m[2]) } : null;
   };
   const weeks = [];
   const re = /Current week \(([^)]+)\):\s*(\d+)%\s*used\s*·\s*resets\s*(.+)/g;
   let m;
-  while ((m = re.exec(text))) weeks.push({ model: m[1].trim(), pct: +m[2], resets: m[3].trim() });
+  while ((m = re.exec(text))) weeks.push({ model: m[1].trim(), pct: +m[2], resets: m[3].trim(), resetAt: parseResetAt(m[3]) });
   const spans = [];
   const re2 = /Last (24h|7d)\s*·\s*(\d+) requests\s*·\s*(\d+) sessions/g;
   while ((m = re2.exec(text))) spans.push({ span: m[1], requests: +m[2], sessions: +m[3] });
   return {
     session: grab('Current session'),
-    weekAll: grab('Current week \\(all models\\)'),
+    weekAll: grab('Current week (all models)'), // ⚠️ grab이 괄호를 escape하므로 여기선 그대로(예전엔 두 번 escape돼 늘 null이었다)
     weeks,          // [{model:'all models'|'Fable'|…, pct, resets}]
     spans,          // [{span:'24h'|'7d', requests, sessions}]
     raw: text.trim(),
@@ -2153,6 +2163,8 @@ function lifeLog(...parts) {
 const quitWith = (reason) => { quitReason = reason; app.quit(); };
 app.whenReady().then(() => {
   lifeLog('start', 'v' + app.getVersion(), 'pid ' + process.pid);
+  // 사용량 초기화 연출 미리보기: kill -USR2 <Hoo pid> (개발·확인용)
+  process.on('SIGUSR2', () => { try { if (petMgr) petMgr.chargePreview(); } catch {} });
   // 진단 강화(2026-10, 밤사이 종료 기록 없이 사라지는 문제): 생존 기록·잠자기/깨어남·화면 잠금
   // 10분마다 생존 기록 + 프로세스별 CPU(직전 기록 이후 평균, %) — 발열 원인을 본체/그래픽/어느 창인지 가르기 위해.
   // ⚠️ getAppMetrics().percentCPUUsage는 기준점(앱 시작 직후)에 그래픽·화면 프로세스가 아직 없어 0%로 찍혔다(실측: ps 24% ↔ 기록 0%).

@@ -75,6 +75,7 @@ async function refreshUsage(force) {
   window.pet.settingsChanged('usage'); // 메인펫 HP바도 갱신
 }
 $('#refresh-usage').addEventListener('click', () => refreshUsage(true));
+$('#charge-preview').addEventListener('click', () => window.pet.panelEvent({ type: 'charge-preview' }));
 
 // ── 홈: 사용량 요약 + 확인 필요 / 진행 중 / 쉬는 중 세션 카드 ──
 let procs = [], sendRowOpen = false, openCard = null, lastUsage = null;
