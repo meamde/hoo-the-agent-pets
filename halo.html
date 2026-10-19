@@ -1,13 +1,14 @@
 <!DOCTYPE html>
 <html><head><meta charset="UTF-8"><title>halo</title>
 <style>
-  /* 알림 헤일로 링 창 (600×600, 마우스 통과). 펫 발 근처를 중심으로 3연타 파동 — pet.html의 sp-ripple 그대로 */
+  /* 알림 헤일로 링 창 (600×600, 마우스 통과). 펫 발 근처를 중심으로 3연타 파동 — pet.html의 sp-ripple 그대로.
+     최적화(2026-10): 무한 반복 → 6번(약 13초)만. 확인 안 하고 자리를 비우면 밤새 600×600 창을 합성하던 것 방지 */
   * { margin:0; padding:0; } html, body { width:100%; height:100%; background:transparent; overflow:hidden; }
   #c { position:absolute; left:50%; top:50%; width:0; height:0; }
   #c i { position:absolute; left:0; top:0; width:104px; height:104px; margin:-52px 0 0 -52px; border-radius:50%; border:3.5px solid var(--halo,#5bb85c); opacity:0; }
-  #c i:nth-child(1) { animation: ripple 2.1s ease-out infinite; }
-  #c i:nth-child(2) { animation: ripple 2.1s ease-out infinite .16s; }
-  #c i:nth-child(3) { animation: ripple 2.1s ease-out infinite .32s; }
+  #c i:nth-child(1) { animation: ripple 2.1s ease-out 6; }
+  #c i:nth-child(2) { animation: ripple 2.1s ease-out 6 .16s; }
+  #c i:nth-child(3) { animation: ripple 2.1s ease-out 6 .32s; }
   @keyframes ripple { 0% { opacity:.9; transform:scale(.28); } 6% { opacity:.85; } 40% { opacity:0; transform:scale(5.5); } 100% { opacity:0; transform:scale(5.5); } }
   body[data-kind="done"] { --halo:#5bb85c; } body[data-kind="wait"] { --halo:#e6952f; }
   @media (prefers-reduced-motion: reduce) { #c i { animation:none !important; opacity:.4; transform:scale(3.2); } }

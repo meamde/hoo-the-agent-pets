@@ -94,7 +94,11 @@ async function refreshProcs() {
   try { procs = await window.pet.listSessionsView(); } catch { return; }
   renderProcs();
 }
+let lastSig = '';
 function renderProcs() {
+  // 내용이 그대로면 다시 그리지 않는다(회전 아이콘 애니메이션이 매번 처음부터 다시 시작되며 합성하던 것)
+  const sig = JSON.stringify([openCard, procs.map(p => [p.id, p.mode, p.task, p.alert, p.hidden, p.sessionName, p.cwd, ago(p.alertSince)])]);
+  if (sig === lastSig && !sendRowOpen) return; lastSig = sig;
   const need = procs.filter(p => ['form', 'done', 'wait'].includes(kindOf(p)));
   const badge = $('#home-badge'); badge.hidden = !need.length; badge.textContent = need.length;
   $('#head-sub').textContent = !procs.length ? '실행 중인 세션이 없어요' : `세션 ${procs.length}개 · ` + (need.length ? `확인할 게 ${need.length}개 있어요` : '모두 순조로워요');
@@ -172,7 +176,9 @@ function renderUsageMini(u) {
   }
   box.hidden = !cells.length;
 }
-setInterval(() => { if (document.querySelector('.tab-body[data-tab="home"]').classList.contains('active')) refreshProcs(); }, 1500);
+// 홈 갱신은 패널이 보일 때만(최적화 2026-10: 예전엔 숨긴 뒤에도 1.5초마다 목록을 새로 그렸다 — 창이 backgroundThrottling:false라 타이머가 안 멈춤)
+let panelVisible = true;
+setInterval(() => { if (panelVisible && document.querySelector('.tab-body[data-tab="home"]').classList.contains('active')) refreshProcs(); }, 1500);
 
 // ── 명령 실행 ──
 const sessions = new Map();
@@ -246,5 +252,5 @@ spotCheck.addEventListener('change', () => { localStorage.setItem('alertSpotligh
 $('#quit-btn').addEventListener('click', () => window.pet.quit());
 window.pet.getHome().then((home) => { $('#cwd-input').value = home; });
 // 메인이 '펫 우클릭으로 provider 전환' 등을 브로드캐스트하면 반영
-window.pet.onPetEvent((ev) => { if (ev.type === 'settings' && ev.key === 'selectedProvider') { const v = localStorage.getItem('selectedProvider') === 'codex' ? 'codex' : 'claude'; if (v !== selectedProvider) setProvider(v); } if (ev.type === 'shown') { refreshProcs(); const active = document.querySelector('.tab-body.active'); (active?.querySelector('input[type=text], textarea') || $('#chat-input')).focus(); } });
+window.pet.onPetEvent((ev) => { if (ev.type === 'settings' && ev.key === 'selectedProvider') { const v = localStorage.getItem('selectedProvider') === 'codex' ? 'codex' : 'claude'; if (v !== selectedProvider) setProvider(v); } if (ev.type === 'hidden') panelVisible = false; if (ev.type === 'shown') { panelVisible = true; lastSig = ''; refreshProcs(); const active = document.querySelector('.tab-body.active'); (active?.querySelector('input[type=text], textarea') || $('#chat-input')).focus(); } });
 refreshProcs(); refreshUsage(false);

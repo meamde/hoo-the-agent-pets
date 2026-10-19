@@ -298,6 +298,9 @@
   .spet.anim-work .sbody { animation: sp-workrot .6s ease-in-out infinite; }
   .spet.anim-wait .sbody { animation: sp-wait .9s ease-in-out infinite; }   /* 입력 필요: 갸웃갸웃 */
   .spet.anim-drag .sbody { animation: sp-drag .8s ease-in-out infinite; }
+  /* 최적화(2026-10): 도트 캐릭터는 그림 자체가 움직이므로, 오래 이어지는 작업 중·입력 필요 상태에선 CSS 흔들기를 끈다
+     (흔들기 + 그림 갱신 + 그림자 필터가 겹쳐 펫마다 계속 다시 합성됐다). 커스텀 이미지는 움직임이 없어서 그대로 둔다 */
+  .spet.is-dot.anim-work .sbody, .spet.is-dot.anim-work .sbounce, .spet.is-dot.anim-wait .sbody { animation: none; }
   /* idle/done/fall은 .sbody 회전 없음(가만히 있을 땐 좌우로 안 흔들린다) */
   @keyframes sp-walkrot { 0%,100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }
   @keyframes sp-workrot { 0%,100% { transform: rotate(-3deg); } 50% { transform: rotate(3deg); } }
@@ -336,9 +339,9 @@
   .spet.alerting .shalo i { position: absolute; left: 0; top: 0; width: 104px; height: 104px; margin: -52px 0 0 -52px;
     border-radius: 50%; border: 3.5px solid var(--halo, #5bb85c); opacity: 0; }
   /* 빰-빠바밤: 3개 링을 짧은 간격으로 연달아 쏘고(0 / .16s / .32s), 나머지 구간은 쉰다 */
-  .spet.alerting .shalo i:nth-child(1) { animation: sp-ripple 2.1s ease-out infinite; }
-  .spet.alerting .shalo i:nth-child(2) { animation: sp-ripple 2.1s ease-out infinite .16s; }
-  .spet.alerting .shalo i:nth-child(3) { animation: sp-ripple 2.1s ease-out infinite .32s; }
+  .spet.alerting .shalo i:nth-child(1) { animation: sp-ripple 2.1s ease-out 6; }
+  .spet.alerting .shalo i:nth-child(2) { animation: sp-ripple 2.1s ease-out 6 .16s; }
+  .spet.alerting .shalo i:nth-child(3) { animation: sp-ripple 2.1s ease-out 6 .32s; }
   @keyframes sp-ripple {
     0%  { opacity: .9; transform: scale(.28); }
     6%  { opacity: .85; }

@@ -42,10 +42,12 @@ const runPids = new Set(); // 우리가 띄운 claude -p / codex exec 자식 pid
 function createPetManager() {
   petMgr = require('./lib/petwins').createPetManager({ app, BrowserWindow, screen, ipcMain, deps: {
     listSessions: listSessionsRows,
+    listSessionsLight: listSessionsRowsLight,
     isQuiet: (p) => runPids.has(p.pid) || !!p.chat,
     runningCount: () => runs.size,
     // 이벤트 기반 감지: 세션 등록·상태 파일 변화 → 즉시 갱신 (폴링은 5초 점검만)
-    watchDirs: [path.join(os.homedir(), '.claude', 'sessions'), STATUS_DIR(), path.join(os.homedir(), '.codex', 'session-pets-status')],
+    watchDirs: [path.join(os.homedir(), '.claude', 'sessions'), path.join(os.homedir(), '.codex', 'session-pets-status')],
+    lightWatchDirs: [STATUS_DIR()], // 훅 상태 파일: 도구를 쓸 때마다 바뀜 → 상태만 다시 읽는 가벼운 갱신
     formsDir: formsDir(),
   } });
   petMgr.start();
@@ -668,7 +670,10 @@ const STALE_PROMPT_SEC = 600;
 // cwd의 트랜스크립트 세션들을 mtime 내림차순으로 나열한다 (가장 최근이 앞).
 // 같은 cwd에서 세션을 여러 개 돌릴 때 프로세스별로 나눠 배정하기 위함.
 // 반환: [{ sessionId, state, ageSec }, ...]
-function listSessionsForCwd(cwd) {
+// 최적화(2026-10): 폴더에 기록 파일이 수천 개여도(실측: 홈 폴더 1,896개 — 앱의 claude -p가 남긴 것) 최신 `want`개 + `ids`만 판독하고,
+// 판독 결과는 (mtime, size)가 같으면 캐시를 쓴다. 예전엔 점검마다 전부(파일당 끝 64KB) 읽었다.
+const tailCache = new Map(); // file → { mtimeMs, size, t }
+function listSessionsForCwd(cwd, want = Infinity, ids = []) {
   if (!cwd) return [];
   let files;
   try {
@@ -678,13 +683,16 @@ function listSessionsForCwd(cwd) {
   const rows = [];
   for (const f of files) {
     try {
-      const m = fs.statSync(path.join(projectDir(cwd), f)).mtimeMs;
-      rows.push({ sessionId: f.replace(/\.jsonl$/, ''), file: path.join(projectDir(cwd), f), mtimeMs: m });
+      const st = fs.statSync(path.join(projectDir(cwd), f));
+      rows.push({ sessionId: f.replace(/\.jsonl$/, ''), file: path.join(projectDir(cwd), f), mtimeMs: st.mtimeMs, size: st.size });
     } catch {}
   }
   rows.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  return rows.map(r => {
-    const t = parseTranscriptTail(r.file);
+  const pick = rows.filter((r, i) => i < want || ids.includes(r.sessionId));
+  return pick.map(r => {
+    const c = tailCache.get(r.file);
+    const t = c && c.mtimeMs === r.mtimeMs && c.size === r.size ? c.t : parseTranscriptTail(r.file);
+    tailCache.set(r.file, { mtimeMs: r.mtimeMs, size: r.size, t, seen: now });
     // 활동 시각 = 마지막 '메시지' 항목의 timestamp (없으면 mtime 폴백). 부기 항목 추가는 활동이 아니다.
     const ageSec = t.tsMs ? Math.max(0, (now - t.tsMs) / 1000) : (now - r.mtimeMs) / 1000;
     const stalePrompt = t.reason === 'user-prompt' && ageSec > STALE_PROMPT_SEC;
@@ -733,8 +741,14 @@ function mergeRegistry(procs, allProcs, registry) {
 }
 
 const cwdCache = new Map(); // pid → { cwd, cmd }
-async function computeProcs() {
+// 세션 프로세스 목록 = ps·lsof로 찾기(scanProcs) + 상태 판독(annotateProcs).
+// 최적화(2026-10): 훅 상태 파일만 바뀐 경우(도구를 쓸 때마다)는 마지막 목록을 재사용해 상태만 다시 읽는다(computeProcsLight).
+let lastScan = null;
+async function computeProcs() { const procs = await scanProcs(); lastScan = procs.map(p => ({ ...p })); return annotateProcs(procs); }
+function computeProcsLight() { return lastScan ? annotateProcs(lastScan.map(p => ({ ...p }))) : null; }
+async function scanProcs() {
   const out = await execFileP('ps', ['-axo', 'pid=,ppid=,pcpu=,cputime=,etime=,tty=,command='], true);
+  const psRows = []; // Codex 쪽이 ps를 다시 돌리지 않게 공유
   const procs = [];
   const allProcs = new Map();
   for (const line of out.split('\n')) {
@@ -743,6 +757,7 @@ async function computeProcs() {
     const [, pid, ppid, cpu, cputime, etime, tty, command] = m;
     allProcs.set(Number(pid), { ppid: Number(ppid), cpu: Number(cpu), cpusec: cputimeToSec(cputime), etime, tty: tty === '??' ? null : tty, command: command.trim() });
     const first = command.trim().split(/\s+/)[0] || '';
+    psRows.push({ pid: Number(pid), tty: tty === '??' ? null : tty, first });
     const base = path.basename(first);
     // 제외/판정은 실행 파일 경로(first token)로만 한다. command 전체로 검사하면
     // `claude -p "Electron 버그 고쳐줘"`처럼 프롬프트에 든 단어 때문에 오탐/미탐이 난다.
@@ -799,6 +814,10 @@ async function computeProcs() {
       for (const l of out3.split('\n')) { if (l.startsWith('p')) cur = Number(l.slice(1)); else if (l.startsWith('n') && cur != null) { const p = procs.find(x => x.pid === cur); if (p && !p.cwd) p.cwd = l.slice(1); } }
     } catch {}
   }
+  codex.sharedPs = { at: Date.now(), rows: psRows };
+  return procs;
+}
+function annotateProcs(procs) {
   // 상태 판독: 훅(가장 정확) → 트랜스크립트 → (렌더러에서 CPU 폴백)
   // 같은 cwd에 세션이 여러 개면 트랜스크립트 하나만 보면 모든 펫이 같은 상태로 보인다.
   // pid↔session_id를 직접 잇는 수단이 없으므로(claude가 jsonl을 상시 열지 않아 lsof 불가),
@@ -813,7 +832,8 @@ async function computeProcs() {
   const hooksByCwd = readHookStatusByCwd(); // 트랜스크립트로 못 찾을 때의 cwd 폴백
   for (const [cwd, group] of byCwd) {
     group.sort((a, b) => a.pid - b.pid);
-    const sessions = listSessionsForCwd(cwd);
+    // 이 폴더의 프로세스 수만큼(+등록 파일로 아는 세션)만 판독
+    const sessions = listSessionsForCwd(cwd, group.length, group.map(p => p.reg && p.reg.sessionId).filter(Boolean));
     const hookRows = hooksByCwd.get(cwd) || [];
     // 등록 파일로 sessionId를 아는 proc은 그 세션 행을 정확히 집고, 나머지만 위치(pid순↔mtime순) 휴리스틱으로 배정
     const taken = new Set();
@@ -844,14 +864,24 @@ async function computeProcs() {
       p.hookTaskKind = hs ? hs.taskKind : null;
     });
   }
+  // 판독 캐시 정리: 10분 넘게 안 본 파일은 버린다
+  const cut = Date.now() - 600000; for (const [f, c] of tailCache) if (c.seen < cut) tailCache.delete(f);
   return procs;
 }
 ipcMain.handle('list-claude-procs', computeProcs);
 let lastClaudeRows = [];
 async function listSessionsRows() {
-  const results = await Promise.allSettled([computeProcs(), codex.list()]);
-  if (results[0].status === 'fulfilled') lastClaudeRows = results[0].value.map(p => ({ ...p, provider: 'claude', id: 'claude:' + p.pid }));
-  return [...lastClaudeRows, ...(results[1].status === 'fulfilled' ? results[1].value : codex.rows)];
+  // Claude 쪽 ps 결과를 Codex가 재사용하므로 순서대로
+  let claude = null; try { claude = await computeProcs(); } catch {}
+  if (claude) lastClaudeRows = claude.map(p => ({ ...p, provider: 'claude', id: 'claude:' + p.pid }));
+  let cx = null; try { cx = await codex.list(); } catch {}
+  return [...lastClaudeRows, ...(cx || codex.rows)];
+}
+// 가벼운 갱신: Claude 훅 상태 파일만 바뀌었을 때(ps·lsof·Codex 생략)
+async function listSessionsRowsLight() {
+  const claude = computeProcsLight(); if (!claude) return listSessionsRows();
+  lastClaudeRows = claude.map(p => ({ ...p, provider: 'claude', id: 'claude:' + p.pid }));
+  return [...lastClaudeRows, ...codex.rows];
 }
 ipcMain.handle('list-sessions', () => listSessionsRows());
 // 폼 모드 전체 기본값: ~/.claude/session-pets-formmode/.default-on 파일이 있으면 표시 없는 폴더·세션도 폼 모드
@@ -1876,8 +1906,9 @@ function resolvePeerName(cwd) {
   return new Promise((resolve) => {
     let out = '';
     let child;
-    try { child = spawn(CLAUDE_BIN, ['-p', '/list-agents'], { cwd: os.homedir(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'ignore'] }); }
+    try { child = spawn(CLAUDE_BIN, ['-p', '--no-session-persistence', '/list-agents'], { cwd: os.homedir(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'ignore'] }); }
     catch { return resolve(null); }
+    if (child && child.pid) { runPids.add(child.pid); child.once('close', () => runPids.delete(child.pid)); } // 앱이 띄운 것 — 세션 펫으로 잡지 않게
     const timer = setTimeout(() => { try { child.kill(); } catch {} resolve(null); }, 60000);
     child.stdout.on('data', d => out += d);
     child.on('error', () => { clearTimeout(timer); resolve(null); });
@@ -1920,7 +1951,7 @@ ipcMain.handle('submit-form', async (_e, { id, answers, cancel }) => {
       `SendMessage 도구로 '${name}' 세션에게, 아래 ===사이의 텍스트를 요약·변형 없이 그대로 보내라(===표시는 빼고). ` +
       `보낸 뒤 즉시 멈추고 다른 작업은 하지 마라.\n===\n${prompt}\n===`;
     let child;
-    try { child = spawn(CLAUDE_BIN, ['-p', '--output-format', 'text', '--', relay], { cwd, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    try { child = spawn(CLAUDE_BIN, ['-p', '--no-session-persistence', '--output-format', 'text', '--', relay], { cwd, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] }); }
     catch (err) { return { ok: false, error: String(err.message || err) }; }
     child.on('close', (code) => {
       if (code === 0) markFormDone(id, doneAnswers);
@@ -1978,7 +2009,7 @@ async function sendToSession({ cwd, sessionId, text, provider }) {
     `보낸 뒤 즉시 멈추고 다른 작업은 하지 마라.\n===\n${text}\n===`;
   return await new Promise((resolve) => {
     let child;
-    try { child = spawn(CLAUDE_BIN, ['-p', '--output-format', 'text', '--', relay], { cwd, env: { ...process.env }, stdio: ['ignore', 'ignore', 'ignore'] }); }
+    try { child = spawn(CLAUDE_BIN, ['-p', '--no-session-persistence', '--output-format', 'text', '--', relay], { cwd, env: { ...process.env }, stdio: ['ignore', 'ignore', 'ignore'] }); }
     catch (err) { return resolve({ ok: false, error: String(err.message || err) }); }
     const timer = setTimeout(() => { try { child.kill(); } catch {} resolve({ ok: false, error: '전송 시간이 초과됐어요' }); }, 90000);
     child.on('close', (code) => { clearTimeout(timer); resolve(code === 0 ? { ok: true, name } : { ok: false, error: '전송 실패 (code ' + code + ')' }); });
@@ -2017,8 +2048,9 @@ function fetchUsage() {
   usageInflight = new Promise((resolve) => {
     let out = '';
     let child;
-    try { child = spawn(CLAUDE_BIN, ['-p', '/usage'], { cwd: os.homedir(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'ignore'] }); }
+    try { child = spawn(CLAUDE_BIN, ['-p', '--no-session-persistence', '/usage'], { cwd: os.homedir(), env: { ...process.env }, stdio: ['ignore', 'pipe', 'ignore'] }); }
     catch { usageInflight = null; return resolve(null); }
+    if (child && child.pid) { runPids.add(child.pid); child.once('close', () => runPids.delete(child.pid)); } // 앱이 띄운 것 — 세션 펫으로 잡지 않게
     const timer = setTimeout(() => { try { child.kill(); } catch {} }, 60000);
     child.stdout.on('data', d => out += d);
     child.on('error', () => { clearTimeout(timer); usageInflight = null; resolve(null); });
@@ -2122,13 +2154,33 @@ const quitWith = (reason) => { quitReason = reason; app.quit(); };
 app.whenReady().then(() => {
   lifeLog('start', 'v' + app.getVersion(), 'pid ' + process.pid);
   // 진단 강화(2026-10, 밤사이 종료 기록 없이 사라지는 문제): 생존 기록·잠자기/깨어남·화면 잠금
-  // 10분마다 생존 기록 + 프로세스별 CPU(직전 기록 이후 평균, %) — 발열 원인을 본체/그래픽/화면 중 어디인지 가르기 위해
-  app.getAppMetrics(); // 기준점
-  setInterval(() => {
-    let cpu = '';
-    try { const by = {}; for (const m of app.getAppMetrics()) { const k = m.type === 'Tab' ? 'renderer' : m.type === 'Browser' ? 'main' : m.type.toLowerCase(); by[k] = (by[k] || 0) + (m.cpu ? m.cpu.percentCPUUsage : 0); }
-      cpu = ' cpu ' + Object.entries(by).map(([k, v]) => k + '=' + v.toFixed(1) + '%').join(' '); } catch {}
-    lifeLog('alive', 'rss ' + Math.round(process.memoryUsage().rss / 1048576) + 'MB' + cpu);
+  // 10분마다 생존 기록 + 프로세스별 CPU(직전 기록 이후 평균, %) — 발열 원인을 본체/그래픽/어느 창인지 가르기 위해.
+  // ⚠️ getAppMetrics().percentCPUUsage는 기준점(앱 시작 직후)에 그래픽·화면 프로세스가 아직 없어 0%로 찍혔다(실측: ps 24% ↔ 기록 0%).
+  //    → ps 누적 CPU 시간의 차이로 재고, 화면 프로세스는 그 안에 든 창 이름(pet-window·main-pet·panel·dim…)으로 표시한다.
+  let lastCpu = new Map(), lastAt = Date.now();
+  const procLabels = () => {
+    const labels = new Map([[process.pid, new Set(['main'])]]);
+    try { for (const m of app.getAppMetrics()) if (m.type === 'GPU') labels.set(m.pid, new Set(['gpu'])); } catch {}
+    try { for (const wc of require('electron').webContents.getAllWebContents()) { const pid = wc.getOSProcessId(); if (!pid) continue; const name = path.basename((wc.getURL() || '').split('?')[0], '.html') || 'blank'; if (!labels.has(pid)) labels.set(pid, new Set()); labels.get(pid).add(name); } } catch {}
+    return labels;
+  };
+  const sampleCpu = () => new Promise(resolve => {
+    const labels = procLabels();
+    execFile('/bin/ps', ['-o', 'pid=,time=', '-p', [...labels.keys()].join(',')], { timeout: 5000 }, (err, out) => {
+      const now = Date.now(), cur = new Map(), parts = [];
+      for (const line of String(out || '').trim().split('\n')) {
+        const [pid, t] = line.trim().split(/\s+/); if (!pid || !t) continue;
+        const sec = t.split(':').reduce((a, v) => a * 60 + parseFloat(v), 0); cur.set(+pid, sec); // ps time = [H:]M:SS.ss
+        const prev = lastCpu.get(+pid); if (prev == null) continue;
+        parts.push([...(labels.get(+pid) || ['?'])].join('+') + '=' + (((sec - prev) / ((now - lastAt) / 1000)) * 100).toFixed(1) + '%');
+      }
+      lastCpu = cur; lastAt = now; resolve(parts.join(' '));
+    });
+  });
+  setTimeout(sampleCpu, 60 * 1000); // 기준점: 창들이 다 뜬 뒤
+  setInterval(async () => {
+    let cpu = ''; try { cpu = await sampleCpu(); } catch {}
+    lifeLog('alive', 'rss ' + Math.round(process.memoryUsage().rss / 1048576) + 'MB' + (cpu ? ' cpu ' + cpu : ''));
   }, 10 * 60 * 1000);
   try {
     const { powerMonitor } = require('electron');

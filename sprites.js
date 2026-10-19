@@ -177,12 +177,21 @@
   // ── 살아있는 스프라이트: 상태를 받아 캔버스를 갱신 ──
   // 발열 최적화(2026-10): 쉬는 상태는 초당 4번만 계산하고, 직전과 같은 그림이면 칠하지 않는다(창 합성이 일어나지 않음).
   // 화면 루프(rAF)와 분리된 자체 시계로 돈다 → 펫 창이 가만히 있어도 눈 깜빡임은 이어지고, 일시정지(잠자기·잠금) 가능.
+  // 상태별 프레임 수(2026-10 최적화): 쉬는 중 4 · 작업 중/입력 필요 6(수십 분씩 이어지는 상태라 12→6) · 걷기 등 짧은 동작 12
   const FPS = 12;
-  const SLOW_FPS = 4, SLOW_STATES = new Set(['idle', 'sleep']);
+  const STATE_FPS = { idle: 4, sleep: 4, work: 6, wait: 6 };
+  const fpsOf = (state) => STATE_FPS[state] || FPS;
   const live = new Set();
-  let clock = null, paused = false;
-  const ensureClock = () => { if (!clock && !paused && live.size) clock = setInterval(() => DotSprite.tickAll(performance.now()), Math.round(1000 / FPS)); };
-  const stopClock = () => { if (clock) { clearInterval(clock); clock = null; } };
+  let clock = null, clockFps = 0, paused = false;
+  // 시계는 지금 떠 있는 스프라이트 중 가장 빠른 상태에 맞춰 돈다(모두 쉬면 초당 4번만 깸)
+  const ensureClock = () => {
+    if (paused || !live.size) return;
+    const want = Math.max(...[...live].map(d => fpsOf(d.state)));
+    if (clock && want === clockFps) return;
+    if (clock) clearInterval(clock);
+    clockFps = want; clock = setInterval(() => DotSprite.tickAll(performance.now()), Math.round(1000 / want));
+  };
+  const stopClock = () => { if (clock) { clearInterval(clock); clock = null; clockFps = 0; } };
   const gridKey = (g) => g.map(r => Array.isArray(r) ? r.join(',') : r).join('|');
   class DotSprite {
     constructor(canvas, kind, pal, scale) {
@@ -203,15 +212,16 @@
       if (s === this.state) return;
       if (this.state === 'fall' && s !== 'drag') s = 'land'; // fall → 다른 상태 = 착지: 잠깐 흙먼지
       this.state = s; this.stateSince = performance.now() / 1000; this.lastFrame = -1; this.lastKey = null;
+      ensureClock();
     }
     draw(t, force) {
-      const fps = SLOW_STATES.has(this.state) ? SLOW_FPS : FPS;
-      const frame = Math.floor(t * fps) + (fps === FPS ? 0 : 1e9); // 속도가 바뀌면 프레임 번호도 새로
+      const fps = fpsOf(this.state);
+      const frame = Math.floor(t * fps) + fps * 1e9; // 속도가 바뀌면 프레임 번호도 새로
       if (!force && frame === this.lastFrame) return;
       this.lastFrame = frame;
       const table = this.kind === 'mother' ? MOTHER : CHICK;
       const dt = t - this.stateSince;
-      if (this.state === 'land' && dt > 0.6) this.state = 'idle';
+      if (this.state === 'land' && dt > 0.6) { this.state = 'idle'; ensureClock(); }
       const f = table[this.state] || table.idle;
       const g = f(t, dt), key = gridKey(g) + '#' + this.pal + '#' + this.scale;
       if (!force && key === this.lastKey) return; // 그림이 같으면 칠하지 않음

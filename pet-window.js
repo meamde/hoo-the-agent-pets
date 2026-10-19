@@ -93,11 +93,12 @@ class SessionPet {
     try { const saved = await window.pet.getSessionImage(this.key); if (saved) await this.setSprite(saved); else this.useDot(); } catch { this.useDot(); }
   }
   useDot() {
-    this.spriteEl.hidden = true; this.dotEl.hidden = false;
+    this.spriteEl.hidden = true; this.dotEl.hidden = false; this.el.classList.add('is-dot');
     if (!this.dot) this.dot = new DotSprites.DotSprite(this.dotEl, 'chick', this.provider === 'codex' ? 'codex' : 'claude', 3);
     this.dot.setState(this.state); this.cx = 0.5; this.cy = 1; this.render();
   }
   async setSprite(dataUrl) {
+    this.el.classList.remove('is-dot');
     const r = await processImage(dataUrl);
     if (this.dot) { this.dot.destroy(); this.dot = null; }
     this.dotEl.hidden = true; this.spriteEl.hidden = false;

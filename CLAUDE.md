@@ -274,6 +274,9 @@ open "/Applications/Hoo.app"
 - **그리기**: 펫·메인펫 rAF는 걷기·낙하·드래그·작별·편집 중에만, 쉬면 다음 행동 시각 타이머 하나. 도트(`sprites.js`)는 자체 시계, 쉬는 상태 4fps + 같은 그림이면 칠하지 않음. 쉬는 숨쉬기 애니메이션 제거, 완료 점프 6회·말풍선 반짝 4회로 제한. 걷는 동안 창 이동 초당 30번. 쉬는 펫은 1~2분에 한 번 80~240px 산책(사용자 선택 '가끔 산책').
 - **잠자기·화면 잠금**: `powerMonitor` → 모든 창에 `power` 이벤트 → 루프·도트 시계·CSS 애니메이션(`body.power-paused`) 정지, 감지도 멈춤. 실측: 잠금 2시간 동안 Hoo ≈ 0%.
 - **사용량**: `claude -p /usage` 5분 → 15분(잠금 중 건너뜀).
+- **2차 최적화(2026-10, 검토→사용자 승인 7건)**: ① `listSessionsForCwd(cwd, want, ids)` — 폴더 기록 파일 전부(실측 홈 폴더 1,896개) 대신 최신 N개+등록 sid만 판독, (mtime,size) 캐시. 앱 내부 `claude -p`(/usage·/list-agents·relay)는 `--no-session-persistence`로 기록 파일을 안 남기고 `runPids`로 펫 제외. ② 훅 상태 파일 변화는 **가벼운 갱신**(`computeProcsLight` = 마지막 ps·lsof 결과 재사용, petwins `lightWatchDirs`/`kickLight`), ps는 등록 폴더 변화·5초 점검 때만. Codex는 메인 ps 결과 공유(`codex.sharedPs`), CLI pid별 lsof 캐시(30초), 안 바뀐 rollout 재판독 생략. ③ 도트 프레임 상태별(쉬는 4·작업/입력 6·그 외 12fps), 시계도 필요한 최고 fps로만, 도트일 땐 작업/입력 CSS 흔들기 끔(`.is-dot`). ④ 알림 링 6회만. ⑤ 패널은 숨기면 갱신 멈춤(`hidden` 이벤트) + 내용 같으면 안 그림. ⑥ 숨긴 데스크톱 펫 설정은 바뀔 때만 저장, 7일 안 보이면 정리. ⑦ Codex 기록 훑기는 최근 3일 날짜 폴더만, 오래된 메타 정리, id 색인, 사용량 app-server는 1분 쉬면 종료.
+- **진단 기록 수정**: `alive` 줄의 프로세스별 CPU를 `getAppMetrics().percentCPUUsage`(기준점이 그래픽·화면 프로세스 생성 전이라 0%로 찍힘 — 실측 ps 24% ↔ 기록 0%)에서 **ps 누적 시간 차이 + 창 이름 라벨**(`gpu=…% pet-window+host=…% panel=…%`)로 교체. 예전 기록의 낮은 값은 믿지 말 것.
+- **메뉴 창 테두리 잘림**: `menu.html`이 등장 애니메이션(scale .94) 중에 `getBoundingClientRect`로 크기를 재 창이 6% 작았고, 여백 4px뿐이라 바깥 빛 띠·그림자가 잘렸다 → `offsetWidth/Height` + 그림자 여백, 창 위치는 여백만큼 당김.
 - 최적화 후 첫 측정(재시작 직후): 합계 37%(본체 0.2%, GPU 22~32%). **WindowServer 46%는 Hoo를 꺼도 40%** → 대부분 Hoo와 무관. 실제 펫 페이지를 단독 창으로 띄운 실험은 창당 0.1~0.4%라 남은 GPU 원인은 미확정 → `alive` 줄에 `app.getAppMetrics()` 프로세스별 CPU를 남겨 깨어 있을 때 가린다.
 
 ### 자동 업데이트 (`lib/updater.js`, 2026-09)

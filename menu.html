@@ -3,7 +3,7 @@
 <style>
   /* 세션펫 우클릭 메뉴 창 — pet.html .spet-menu 모양 그대로. 항목은 ?items=<JSON>로 받고, 선택은 IPC로 메인에 */
   * { margin:0; padding:0; box-sizing:border-box; } html, body { background:transparent; overflow:hidden; user-select:none; font-family:-apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; }
-  .spet-menu { background:linear-gradient(180deg,#33291f,#262019); border:1.5px solid #d97757; border-radius:10px; padding:4px; min-width:156px; width:max-content;
+  .spet-menu { position:absolute; left:14px; top:10px; background:linear-gradient(180deg,#33291f,#262019); border:1.5px solid #d97757; border-radius:10px; padding:4px; min-width:156px; width:max-content;
     box-shadow:0 6px 22px rgba(0,0,0,.5), 0 0 0 3px rgba(217,119,87,.15); font-size:12px; font-weight:600; color:#fff; animation:spop2 .14s ease-out; }
   @keyframes spop2 { from { opacity:0; transform:scale(.94); } to { opacity:1; transform:scale(1); } }
   .spet-menu-item { padding:7px 11px; border-radius:6px; cursor:pointer; white-space:nowrap; display:flex; align-items:center; gap:7px; }
@@ -11,7 +11,7 @@
   .spet-menu-item .mk { width:13px; text-align:center; opacity:.95; }
   .spet-menu-sep { height:1px; background:rgba(217,119,87,.28); margin:4px 6px; }
 </style></head>
-<body><div class="spet-menu" id="m"></div>
+<body><div class="spet-menu" id="m"></div><!-- 창 안 여백 PAD: 테두리 바깥 빛 띠·그림자가 창 가장자리에서 잘리지 않게 -->
 <script>
   const items = JSON.parse(new URLSearchParams(location.search).get('items') || '[]');
   const m = document.getElementById('m');
@@ -22,6 +22,7 @@
     d.append(mk, tx); d.addEventListener('click', () => window.pet.menuPick(it.id)); m.appendChild(d);
   }
   document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.pet.menuPick(null); });
-  // 메인이 창 크기를 내용에 맞추도록 실제 크기를 보고
-  requestAnimationFrame(() => window.pet.menuSize(Math.ceil(m.getBoundingClientRect().width) + 4, Math.ceil(m.getBoundingClientRect().height) + 4));
+  // 메인이 창 크기를 내용에 맞추도록 실제 크기를 보고.
+  // ⚠️ getBoundingClientRect는 등장 애니메이션(scale .94) 중이라 6% 작게 나와 창이 메뉴를 잘랐다 → 변형과 무관한 offsetWidth/Height + 그림자 여백(좌14·위10·우14·아래22)
+  requestAnimationFrame(() => window.pet.menuSize(m.offsetWidth + 28, m.offsetHeight + 32));
 </script></body></html>
