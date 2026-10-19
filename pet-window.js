@@ -10,6 +10,8 @@ const $ = (s) => document.querySelector(s);
 const W = 280, H = 200, PAD_X = 104, PAD_TOP = 90; // 창 안에서 .spet의 위치
 const SPET_SIZE = 72, SPET_H = 90, SLABEL_H = 20, SPET_HH = SPET_H + SLABEL_H;
 const SPET_SPEED = 1.2, GRAVITY = 1.1;
+const IDLE_MIN_MS = 60000, IDLE_MAX_MS = 120000; // 산책 간격 1~2분
+const MOVE_MIN_MS = 33; // 걷는 동안 창 이동은 초당 30번까지
 const ID = new URLSearchParams(location.search).get('id');
 let wa = { x: 0, y: 0, width: 1440, height: 900 };
 let settings = { haloOn: true, bgRemove: true };
@@ -113,20 +115,26 @@ class SessionPet {
     else if (r.error === 'nohost') this.flash('창을 찾지 못했어요 🤔');
     else this.flash('앞으로 못 가져왔어요 😿');
   }
+  // 최종 보고(마지막 턴의 답변)를 문서형 창으로
+  async openReport() {
+    let r; try { r = await window.pet.openReport({ provider: this.provider, sessionId: this.sessionId, cwd: this.cwd, name: this.name }); } catch { r = { ok: false }; }
+    if (!r || !r.ok) this.flash(r && r.error === 'empty' ? '아직 보고할 내용이 없어요 🤔' : '보고를 찾지 못했어요 😿', 1800);
+  }
   async openFolder() {
     if (!this.cwd) { this.flash('작업 폴더를 몰라요 🤔', 1800); return; }
     let r; try { r = await window.pet.openFolder(this.cwd); } catch { r = { ok: false }; }
     this.flash(r && r.ok ? '📁 폴더 열었어요' : '폴더를 못 열었어요 😿', 1600);
   }
   menuItems() {
-    const items = [{ id: 'focus', mark: '👀', label: '창 앞으로 가져오기' }, { id: 'folder', mark: '📁', label: 'Finder에서 작업 폴더 열기' }];
+    const items = [{ id: 'report', mark: '📝', label: '최종 보고 보기' }, { id: 'focus', mark: '👀', label: '창 앞으로 가져오기' }, { id: 'folder', mark: '📁', label: 'Finder에서 작업 폴더 열기' }];
     if (this.provider === 'codex') items.push({ id: 'form-mode', mark: '📋', label: '폼 모드 켜기/끄기' });
     if (this.isDesktop()) items.push({ id: 'hide-desktop', mark: '×', label: '펫 숨기기 (작업 유지)' });
     items.push({ sep: true }, { id: 'image', mark: '🖼️', label: '이미지 변경…' }, { id: 'flip', mark: this.flip ? '✓' : '↔️', label: '좌우 반전' }, { id: 'reset', mark: '🐾', label: '기본 모습으로' });
     return items;
   }
   async menuAction(action) {
-    if (action === 'focus') this.focusWindow();
+    if (action === 'report') this.openReport();
+    else if (action === 'focus') this.focusWindow();
     else if (action === 'folder') this.openFolder();
     else if (action === 'form-mode') { const r = await window.pet.codexFormMode(this.sessionId); this.flash(!r.ok ? ('오류: ' + r.error) : r.on ? '📋 폼 모드 ON (다음 메시지부터)' : '폼 모드 OFF', 2500); }
     else if (action === 'hide-desktop') window.pet.petAction(ID, 'hide-desktop');
@@ -144,7 +152,7 @@ class SessionPet {
       e.preventDefault();
       this._down = { x: e.screenX, y: e.screenY }; this._grab = { x: e.screenX - this.ax, y: e.screenY - this.ay }; this._moved = false; this._dragging = true;
       clearTimeout(this._holdTimer);
-      if (this.isDesktop()) this._holdTimer = setTimeout(() => { if (!this._dragging || this._moved) return; this._dragging = false; document.body.classList.add('pet-editing'); }, 600);
+      if (this.isDesktop()) this._holdTimer = setTimeout(() => { if (!this._dragging || this._moved) return; this._dragging = false; document.body.classList.add('pet-editing'); wakeLoop(); }, 600);
     });
     document.addEventListener('mousemove', (e) => {
       if (!this._dragging) return;
@@ -164,12 +172,12 @@ class SessionPet {
       e.preventDefault(); const file = e.dataTransfer.files[0]; if (!file || !file.type.startsWith('image/')) return;
       const reader = new FileReader(); reader.onload = async () => { await window.pet.saveSessionImage(this.key, reader.result); this.setSprite(reader.result); }; reader.readAsDataURL(file);
     });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') document.body.classList.remove('pet-editing'); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { document.body.classList.remove('pet-editing'); wakeLoop(); } });
   }
 
   setAnim(a) { for (const n of [...this.el.classList]) if (n.startsWith('anim-')) this.el.classList.remove(n); this.el.classList.add('anim-' + a); }
   enter(state, dur) {
-    this.state = state; this.stateUntil = performance.now() + (dur || 0);
+    this.state = state; this.stateUntil = performance.now() + (dur || 0); wakeLoop();
     this.setAnim(['walk', 'work', 'done', 'wait', 'drag', 'fall'].includes(state) ? state : 'idle');
     if (this.dot) this.dot.setState(state);
   }
@@ -181,7 +189,7 @@ class SessionPet {
   restoreBubble() {
     if (this.state === 'bye') return;
     if (this.sticky === 'form') this.showBubble('📋 입력이 필요해요! (클릭)', true);
-    else if (this.sticky === 'done') this.showBubble('🎉 작업 완료!', true);
+    else if (this.sticky === 'done') this.showBubble('🎉 작업 완료! (클릭)', true);
     else if (this.sticky === 'wait') this.showBubble('🙋 입력 필요!', true);
     else if (this.working) this.showBubble(this.workBubbleText());
     else this.hideBubble();
@@ -214,13 +222,14 @@ class SessionPet {
   }
   clearAlert() { this.el.classList.remove('alerting', 'alert-done', 'alert-wait'); if (this.alertKind) { this.alertKind = null; window.pet.petAlert(ID, null); } }
   setWorking(task, kind) { if (this.state === 'bye') return; this.sticky = null; this.working = true; this.workTask = task || null; this.workTaskKind = kind || null; this.clearAlert(); if (!this.inAir()) this.enter('work', 0); this.showBubble(this.workBubbleText()); }
-  setDone() { if (this.state === 'bye' || this.pendingForm) return; this.sticky = 'done'; this.working = false; if (!this.inAir()) this.enter('done', 0); this.showBubble('🎉 작업 완료!', true); this.setAlert('done'); }
+  setDone() { if (this.state === 'bye' || this.pendingForm) return; this.sticky = 'done'; this.working = false; if (!this.inAir()) this.enter('done', 0); this.showBubble('🎉 작업 완료! (클릭)', true); this.setAlert('done'); }
   setWaiting() { if (this.state === 'bye' || this.pendingForm) return; this.sticky = 'wait'; this.working = false; if (!this.inAir()) this.enter('wait', 0); this.showBubble('🙋 입력 필요!', true); this.setAlert('wait'); }
   goIdle() { if (this.state === 'bye') return; this.sticky = null; this.working = false; this.clearAlert(); this.hideBubble(); if (!this.inAir()) this.enter('idle', 800); }
   onClick() {
     if (this.state === 'bye') return;
     if (this.pendingForm) { window.pet.openForm(this.pendingForm.id); return; }
     if (this.working) return;
+    if (this.sticky === 'done') this.openReport(); // 완료 알림 클릭 = 최종 보고 보기 + 확인 처리
     if (this.sticky) this.goIdle();
   }
   farewell() { this._dragging = false; this.sticky = null; this.working = false; this.clearAlert(); this.enter('bye', 0); this.showBubble('👋 안녕~'); this.render(); }
@@ -236,14 +245,16 @@ class SessionPet {
     }
     if (this.state === 'walk') {
       const dx = this.targetX - this.ax; this.dir = dx >= 0 ? 1 : -1; this.ax += this.dir * SPET_SPEED * dt;
-      if (Math.abs(dx) < SPET_SPEED * 2) { this.ax = this.targetX; this.enter('idle', 1500 + Math.random() * 3000); }
+      if (Math.abs(dx) < SPET_SPEED * 2) { this.ax = this.targetX; this.enter('idle', IDLE_MIN_MS + Math.random() * (IDLE_MAX_MS - IDLE_MIN_MS)); }
     } else if (this.state === 'idle' && now > this.stateUntil) {
-      if (Math.random() < 0.5) { this.targetX = clampX(wa.x + Math.random() * wa.width); this.enter('walk', 0); }
-      else this.enter('idle', 1500 + Math.random() * 3500);
+      // 쉬는 펫: 1~2분에 한 번 80~240px만 짧게 산책(사용자 선택, 발열 최적화). 걷기 = 창 이동이라 가장 비싸다
+      const step = (80 + Math.random() * 160) * (Math.random() < 0.5 ? -1 : 1);
+      this.targetX = clampX(this.ax + step); if (Math.abs(this.targetX - this.ax) < 20) this.targetX = clampX(this.ax - step);
+      this.enter('walk', 0);
     }
     this.ay = groundY(); this.render();
   }
-  render() {
+  render(force) {
     const facing = (this.dir === 1) !== this.flip ? 1 : -1;
     this.spriteEl.style.transform = `scaleX(${facing})`; this.dotEl.style.transform = `scaleX(${facing})`;
     const ox = facing === -1 ? (1 - this.cx) : this.cx;
@@ -251,6 +262,9 @@ class SessionPet {
     // 창 이동 (변했을 때만)
     const wx = Math.round(this.ax - PAD_X), wy = Math.round(this.ay - PAD_TOP);
     if (!this.lastWin || this.lastWin.x !== wx || this.lastWin.y !== wy) {
+      const nowMs = performance.now();
+      if (!force && this.state === 'walk' && this.lastMoveAt && nowMs - this.lastMoveAt < MOVE_MIN_MS) return;
+      this.lastMoveAt = nowMs;
       this.lastWin = { x: wx, y: wy };
       window.pet.petMove(ID, wx, wy, this.alertKind ? { cx: Math.round(this.ax + SPET_SIZE / 2), cy: Math.round(this.ay + 60) } : null);
     }
@@ -262,6 +276,8 @@ window.pet.onPetEvent((ev) => {
   if (ev.type === 'init') {
     wa = ev.wa; settings = Object.assign(settings, ev.settings || {});
     spet = new SessionPet(ev.meta);
+    if (spet.state === 'idle') spet.stateUntil = performance.now() + 5000 + Math.random() * 55000; // 첫 산책은 5~60초 뒤
+    spet.render(true); wakeLoop(); spet.checkForms(); // 루프가 상시 돌지 않으므로 첫 위치는 직접 옮긴다
     if (ev.state === 'working') spet.setWorking(ev.task, ev.taskKind); else if (ev.state === 'waiting') spet.setWaiting();
     return;
   }
@@ -275,6 +291,8 @@ window.pet.onPetEvent((ev) => {
   else if (ev.type === 'farewell') spet.farewell();
   else if (ev.type === 'menu-action') spet.menuAction(ev.action);
   else if (ev.type === 'settings') { settings = Object.assign(settings, ev.settings || {}); }
+  else if (ev.type === 'power') setPowerPaused(ev.paused);
+  else if (ev.type === 'forms-changed') spet.checkForms();
 });
 
 // 마우스 통과: 펫(.interactive) 위에서만 마우스를 받는다 — 투명한 나머지 영역은 아래 앱으로 통과
@@ -286,13 +304,36 @@ document.addEventListener('mousemove', (e) => {
   if (should !== ignoring) { ignoring = should; window.pet.setIgnoreMouse(should); }
 });
 
-let lastT = performance.now();
-function tick(t) {
+// ── 필요할 때만 도는 루프 (발열 최적화 2026-10) ──
+// 예전: 펫 창마다 초당 60번 계속 계산. 지금: 걷기·낙하·드래그·작별·편집 중에만 rAF, 쉬는 동안엔 다음 행동 시각에 타이머 하나.
+// 도트 그림은 sprites.js 자체 시계가 그린다. 잠자기·화면 잠금 땐 전부 멈춤(power 이벤트).
+let lastT = performance.now(), rafOn = false, idleTimer = null, powerPaused = false;
+const MOVING = new Set(['walk', 'fall', 'drag', 'bye']);
+function needsFrames() { return !!spet && (MOVING.has(spet.state) || document.body.classList.contains('pet-editing')); }
+function loop(t) {
+  if (powerPaused || !spet) { rafOn = false; return; }
   const dt = Math.min((t - lastT) / 16.67, 3); lastT = t;
-  if (spet) spet.update(dt, t);
-  DotSprites.DotSprite.tickAll(t);
-  requestAnimationFrame(tick);
+  spet.update(dt, t);
+  if (needsFrames()) requestAnimationFrame(loop);
+  else { rafOn = false; spet.render(true); scheduleIdle(); }
 }
-requestAnimationFrame(tick);
-setInterval(() => { if (pet) spet.checkForms(); }, 2000);
+function wakeLoop() {
+  if (powerPaused || !spet) return;
+  clearTimeout(idleTimer); idleTimer = null;
+  if (needsFrames()) { if (!rafOn) { rafOn = true; lastT = performance.now(); requestAnimationFrame(loop); } }
+  else scheduleIdle();
+}
+function scheduleIdle() {
+  clearTimeout(idleTimer); idleTimer = null;
+  if (powerPaused || !spet || spet.state !== 'idle') return; // 작업 중·완료·입력 필요는 이벤트로만 바뀐다 → 타이머 불필요
+  const ms = Math.max(200, spet.stateUntil - performance.now());
+  idleTimer = setTimeout(() => { idleTimer = null; if (!spet) return; spet.update(1, performance.now()); wakeLoop(); }, ms);
+}
+function setPowerPaused(p) {
+  powerPaused = !!p; document.body.classList.toggle('power-paused', powerPaused);
+  DotSprites.DotSprite.setPaused(powerPaused);
+  if (powerPaused) { clearTimeout(idleTimer); idleTimer = null; } else wakeLoop();
+}
+// 폼: 폼 폴더가 바뀌면 메인이 'forms-changed'로 알려 준다. 15초 점검은 Codex 프로젝트 폴더 폼 등 알림이 없는 경우 대비
+setInterval(() => { if (spet && !powerPaused) spet.checkForms(); }, 15000);
 window.pet.petReady(ID);

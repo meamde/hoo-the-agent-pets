@@ -20,26 +20,49 @@ function applySize() {
   if (S.state !== 'drag' && S.state !== 'fall') S.ay = ground();
   if (winH() !== lastH) { lastH = winH(); window.pet.mainPetResize(WIN_W, lastH); lastWin = null; }
 }
-function setAnim(name) { petEl.className = petEl.className.replace(/anim-\w+/g, '').trim(); petEl.classList.add('interactive', 'anim-' + name); if (mainDot) mainDot.setState(name); }
-function enterState(state, duration) {
+function setAnim(name) { if (petEl.classList.contains('anim-' + name)) return; /* 같은 몸짓이면 클래스 재설정 안 함 */ petEl.className = petEl.className.replace(/anim-\w+/g, '').trim(); petEl.classList.add('interactive', 'anim-' + name); if (mainDot) mainDot.setState(name); }
+function enterState(state, duration) { setTimeout(wakeLoop, 0);
   S.state = state; S.stateUntil = performance.now() + (duration || 0);
   zzzEl.classList.toggle('show', state === 'sleep');
   if (state === 'idle') setAnim(S.working ? 'work' : 'idle'); else setAnim(state);
 }
+// 쉬는 동안: 1~2분에 한 번 짧게 산책하거나 잠깐 졸기(발열 최적화 2026-10, 사용자 선택 '가끔 산책')
+const IDLE_MIN_MS = 60000, IDLE_MAX_MS = 120000, MOVE_MIN_MS = 33;
 function pickNextBehavior() {
   const r = Math.random();
-  if (r < 0.45) { S.targetX = clampX(wa.x + Math.random() * wa.width); enterState('walk', 0); }
-  else if (r < 0.85 || S.working || S.procBusy) enterState('idle', 1500 + Math.random() * 4000);
-  else enterState('sleep', 6000 + Math.random() * 9000);
+  if (r < 0.6) { const step = (100 + Math.random() * 200) * (Math.random() < 0.5 ? -1 : 1); S.targetX = clampX(S.ax + step); if (Math.abs(S.targetX - S.ax) < 20) S.targetX = clampX(S.ax - step); enterState('walk', 0); }
+  else if (S.working || S.procBusy || r < 0.85) enterState('idle', IDLE_MIN_MS + Math.random() * (IDLE_MAX_MS - IDLE_MIN_MS));
+  else enterState('sleep', 30000 + Math.random() * 30000);
 }
-function render() {
+let lastMoveAt = 0;
+function render(force) {
   const flip = (S.dir === 1) !== S.flip ? 1 : -1;
   spriteEl.parentElement.style.transform = `scaleX(${flip})`;
   const wx = Math.round(S.ax - (WIN_W - S.size) / 2), wy = Math.round(S.ay - TOP_PAD);
-  if (!lastWin || lastWin.x !== wx || lastWin.y !== wy) { lastWin = { x: wx, y: wy }; window.pet.petMove('main', wx, wy, null); }
+  if (!lastWin || lastWin.x !== wx || lastWin.y !== wy) {
+    const now = performance.now();
+    if (!force && S.state === 'walk' && now - lastMoveAt < MOVE_MIN_MS) return; // 걷는 동안 창 이동은 초당 30번까지
+    lastMoveAt = now; lastWin = { x: wx, y: wy }; window.pet.petMove('main', wx, wy, null);
+  }
 }
-let lastT = performance.now();
+// ── 필요할 때만 도는 루프 (발열 최적화 2026-10): 걷기·낙하·드래그 중에만 rAF, 쉬는 동안엔 다음 행동 시각에 타이머 하나 ──
+let lastT = performance.now(), rafOn = false, idleTimer = null, powerPaused = false, started = false;
+const MOVING = new Set(['walk', 'fall', 'drag']);
+function wakeLoop() {
+  if (powerPaused || !started) return;
+  clearTimeout(idleTimer); idleTimer = null;
+  if (MOVING.has(S.state)) { if (!rafOn) { rafOn = true; lastT = performance.now(); requestAnimationFrame(tick); } return; }
+  if (S.state !== 'idle' && S.state !== 'sleep') return;
+  const ms = Math.max(200, S.stateUntil - performance.now());
+  idleTimer = setTimeout(() => { idleTimer = null; if (!S.panelOpen) pickNextBehavior(); else enterState(S.state, 5000); }, ms);
+}
+function setPowerPaused(p) {
+  powerPaused = !!p; document.body.classList.toggle('power-paused', powerPaused);
+  DotSprites.DotSprite.setPaused(powerPaused);
+  if (powerPaused) { clearTimeout(idleTimer); idleTimer = null; } else wakeLoop();
+}
 function tick(t) {
+  if (powerPaused) { rafOn = false; return; }
   const dt = Math.min((t - lastT) / 16.67, 3); lastT = t;
   if (S.state === 'walk') {
     const dx = S.targetX - S.ax; S.dir = dx >= 0 ? 1 : -1; S.ax += S.dir * WALK_SPEED * dt;
@@ -47,10 +70,10 @@ function tick(t) {
   } else if (S.state === 'fall') {
     S.vy += GRAVITY * dt; S.ay += S.vy * dt;
     if (S.ay >= ground()) { S.ay = ground(); S.vy = 0; setAnim('land'); enterState('idle', 1200); }
-  } else if ((S.state === 'idle' || S.state === 'sleep') && t > S.stateUntil && !S.panelOpen) pickNextBehavior();
+  }
   render();
-  DotSprites.DotSprite.tickAll(t);
-  requestAnimationFrame(tick);
+  if (MOVING.has(S.state)) requestAnimationFrame(tick);
+  else { rafOn = false; render(true); wakeLoop(); }
 }
 
 // ── 드래그 & 클릭 ──
@@ -150,7 +173,8 @@ window.pet.onPetEvent(async (ev) => {
   if (ev.type === 'init') {
     wa = ev.wa; S.ax = clampX(wa.x + Math.random() * (wa.width - S.size));
     await initSprite(); S.ay = ground(); applySize(); render();
-    requestAnimationFrame(tick); refreshUsage(false); setInterval(() => refreshUsage(false), 300000);
+    started = true; S.stateUntil = performance.now() + 10000 + Math.random() * 50000; wakeLoop();
+    refreshUsage(false); setInterval(() => { if (!powerPaused) refreshUsage(false); }, 15 * 60 * 1000); // 사용량은 15분마다(claude -p /usage는 한 번에 수 초 CPU), 패널 열 때는 즉시
     setTimeout(() => say('안녕하세요! 클릭하면 메뉴가 열려요 🐾', 4000), 800);
     return;
   }
@@ -161,6 +185,7 @@ window.pet.onPetEvent(async (ev) => {
   else if (ev.type === 'main-state') { S.working = !!ev.working; S.procBusy = !!ev.procBusy; if (S.state === 'idle') setAnim(S.working ? 'work' : 'idle'); }
   else if (ev.type === 'anim') { if (S.state === 'idle') setAnim(ev.name); }
   else if (ev.type === 'panel') { S.panelOpen = !!ev.open; }
+  else if (ev.type === 'power') setPowerPaused(ev.paused);
   else if (ev.type === 'settings') {
     S.size = Number(localStorage.getItem('petSize')) || 128; S.flip = localStorage.getItem('petFlip') === '1'; S.bgRemove = localStorage.getItem('bgRemove') !== '0';
     if (ev.key === 'bgRemove') { const saved = await window.pet.getSavedImage(); if (saved) loadSprite(saved); }

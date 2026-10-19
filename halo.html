@@ -17,6 +17,7 @@
   document.body.dataset.kind = new URLSearchParams(location.search).get('kind') || 'done';
   // 링 중심(창 안 좌표). 창이 화면 가장자리에서 안쪽으로 밀려 배치돼도 링은 펫 위에 오도록 메인이 보내준다
   const c = document.getElementById('c');
-  if (window.pet && window.pet.onPetEvent) window.pet.onPetEvent((ev) => { if (ev && ev.type === 'center') { c.style.left = ev.x + 'px'; c.style.top = ev.y + 'px'; } });
+  if (window.pet && window.pet.onPetEvent) window.pet.onPetEvent((ev) => { if (ev && ev.type === 'center') { c.style.left = ev.x + 'px'; c.style.top = ev.y + 'px'; }
+    if (ev && ev.type === 'power') document.querySelectorAll('#c i').forEach(i => { i.style.animationPlayState = ev.paused ? 'paused' : 'running'; }); });
 </script>
 </body></html>

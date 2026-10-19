@@ -37,6 +37,7 @@ contextBridge.exposeInMainWorld('pet', {
 
   listForms: (sessionId, provider) => ipcRenderer.invoke('list-forms', sessionId, provider),
   openForm: (id) => ipcRenderer.invoke('open-form', { id }),
+  openReport: (s) => ipcRenderer.invoke('open-report', s),
 
   listSessions: () => ipcRenderer.invoke('list-sessions'),
   interruptSession: (session) => ipcRenderer.invoke('interrupt-session', session),

@@ -7,11 +7,14 @@ const crypto = require('crypto');
 const { CodexProvider } = require('./lib/codex');
 const codexHooks = require('./lib/codex-hooks');
 const { createUpdater } = require('./lib/updater');
+const report = require('./lib/report');
 let updater = null;
 const codex = new CodexProvider();
 
 let win = null;
 let tray = null;
+// 충돌 덤프: 메인·화면 프로세스가 비정상 종료하면 userData/Crashpad에 덤프를 남긴다(외부 전송 없음).
+try { const { crashReporter } = require('electron'); if (crashReporter && crashReporter.start) crashReporter.start({ uploadToServer: false }); } catch {}
 // 이름 변경(Claude Session Pets → Hoo, 2026-09) 때 패키지 이름도 바뀌어 userData 폴더가 claude-session-pets → hoo로 옮겨졌다.
 // 새 폴더가 아직 없으면 옛 폴더(펫 이미지·설정·localStorage)를 캐시만 빼고 복사해 그대로 이어 쓴다. (테스트 하니스 스텁 app엔 appData가 없어 try로 감쌈)
 (function migrateUserData() {
@@ -40,6 +43,9 @@ function createPetManager() {
     listSessions: listSessionsRows,
     isQuiet: (p) => runPids.has(p.pid) || !!p.chat,
     runningCount: () => runs.size,
+    // 이벤트 기반 감지: 세션 등록·상태 파일 변화 → 즉시 갱신 (폴링은 5초 점검만)
+    watchDirs: [path.join(os.homedir(), '.claude', 'sessions'), STATUS_DIR(), path.join(os.homedir(), '.codex', 'session-pets-status')],
+    formsDir: formsDir(),
   } });
   petMgr.start();
   win = petMgr.mainWin; // 다이얼로그 부모 등 기존 참조용
@@ -725,6 +731,7 @@ function mergeRegistry(procs, allProcs, registry) {
   return procs;
 }
 
+const cwdCache = new Map(); // pid → { cwd, cmd }
 async function computeProcs() {
   const out = await execFileP('ps', ['-axo', 'pid=,ppid=,pcpu=,cputime=,etime=,tty=,command='], true);
   const procs = [];
@@ -764,15 +771,21 @@ async function computeProcs() {
   mergeRegistry(procs, allProcs, readSessionRegistry());
   // 작업 디렉토리 조회 (lsof 일괄) — 등록 파일에 cwd가 있는 건 이미 채워짐
   if (procs.length) {
-    const out2 = await execFileP('lsof', ['-a', '-p', procs.map(p => p.pid).join(','), '-d', 'cwd', '-Fn']);
-    let cur = null;
-    for (const l of out2.split('\n')) {
-      if (l.startsWith('p')) cur = Number(l.slice(1));
-      else if (l.startsWith('n') && cur != null) {
-        const p = procs.find(x => x.pid === cur);
-        if (p) p.cwd = l.slice(1);
+    // 작업 폴더는 세션마다 거의 안 바뀌므로 (pid+명령) 기준으로 기억하고, 처음 보는 세션만 lsof (발열 최적화 2026-10: 예전엔 1초마다 전부 lsof)
+    for (const p of procs) { const c = cwdCache.get(p.pid); if (c && c.cmd === p.command) p.cwd = c.cwd; }
+    const need = procs.filter(p => !p.cwd);
+    if (need.length) {
+      const out2 = await execFileP('lsof', ['-a', '-p', need.map(p => p.pid).join(','), '-d', 'cwd', '-Fn']);
+      let cur = null;
+      for (const l of out2.split('\n')) {
+        if (l.startsWith('p')) cur = Number(l.slice(1));
+        else if (l.startsWith('n') && cur != null) {
+          const p = procs.find(x => x.pid === cur);
+          if (p) { p.cwd = l.slice(1); cwdCache.set(p.pid, { cwd: p.cwd, cmd: p.command }); }
+        }
       }
     }
+    const alivePids = new Set(procs.map(p => p.pid)); for (const pid of cwdCache.keys()) if (!alivePids.has(pid)) cwdCache.delete(pid);
     // cwd가 cc-daemon 아래인 것도 내부 도우미(spare) — 2차 제외 (등록 파일에 있는 세션은 예외)
     for (let i = procs.length - 1; i >= 0; i--) if (!procs[i].reg && isInternalClaudeHelper(procs[i].command, procs[i].cwd)) procs.splice(i, 1);
   }
@@ -1693,6 +1706,49 @@ ipcMain.handle('open-form', (_e, { id }) => {
   } catch (err) { return { ok: false, error: String(err.message || err) }; }
 });
 
+// ── 최종 보고 보기: 세션의 마지막 턴 답변을 문서형 창으로 (읽기 전용, 스크립트 없음) ──
+function sessionTranscriptFile(provider, sessionId, cwd) {
+  if (provider === 'codex') {
+    const meta = [...codex.files.values()].find(m => m.id === sessionId);
+    return meta ? meta.file : null;
+  }
+  const ok = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } };
+  if (/^[\w-]{8,}$/.test(sessionId || '')) {
+    if (cwd && ok(path.join(projectDir(cwd), sessionId + '.jsonl'))) return path.join(projectDir(cwd), sessionId + '.jsonl');
+    // 폴더가 옮겨졌거나 하위 폴더에서 시작한 세션 → 모든 프로젝트 폴더에서 같은 이름을 찾는다
+    const root = path.join(os.homedir(), '.claude', 'projects');
+    try { for (const d of fs.readdirSync(root)) { const f = path.join(root, d, sessionId + '.jsonl'); if (ok(f)) return f; } } catch {}
+  }
+  const rows = cwd ? listSessionsForCwd(cwd) : [];
+  return rows.length ? path.join(projectDir(cwd), rows[0].sessionId + '.jsonl') : null;
+}
+let reportWin = null;
+ipcMain.handle('open-report', (_e, { provider, sessionId, cwd, name } = {}) => {
+  try {
+    const file = sessionTranscriptFile(provider, sessionId, cwd);
+    if (!file) return { ok: false, error: 'notfound' };
+    const rep = provider === 'codex' ? report.codexReport(file) : report.claudeReport(file);
+    if (!rep.text) return { ok: false, error: 'empty' };
+    const title = name || (cwd ? path.basename(cwd) : '최종 보고');
+    const htmlPath = path.join(app.getPath('userData'), 'report.html');
+    fs.writeFileSync(htmlPath, report.renderReportHtml({ ...rep, title, cwd: cwd ? cwd.replace(os.homedir(), '~') : '', provider }));
+    if (!reportWin || reportWin.isDestroyed()) {
+      let fwa = { width: 1400, height: 1000 }; try { fwa = screen.getPrimaryDisplay().workArea; } catch {}
+      reportWin = new BrowserWindow({
+        width: Math.min(1000, fwa.width - 60), height: Math.min(920, fwa.height - 40), minWidth: 480, minHeight: 360, center: true,
+        title, backgroundColor: '#f7f5f2', webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+      });
+      // 본문 링크(http/https만 렌더됨)는 기본 브라우저로. 창 안 이동은 막는다
+      reportWin.webContents.on('will-navigate', (e, url) => { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); });
+      reportWin.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+    }
+    reportWin.setTitle(title);
+    reportWin.loadFile(htmlPath);
+    reportWin.show(); reportWin.focus();
+    return { ok: true };
+  } catch (err) { return { ok: false, error: String(err.message || err) }; }
+});
+
 ipcMain.handle('close-form', () => { if (formWin && !formWin.isDestroyed()) formWin.close(); return { ok: true }; });
 
 function formatAnswers(form, answers) {
@@ -2015,11 +2071,30 @@ function lifeLog(...parts) {
   try {
     const f = LIFE_LOG(), line = new Date().toISOString() + ' ' + parts.map(p => typeof p === 'string' ? p : JSON.stringify(p)).join(' ') + '\n';
     fs.appendFileSync(f, line);
-    if (fs.statSync(f).size > 256 * 1024) { const keep = fs.readFileSync(f, 'utf8').split('\n').slice(-400).join('\n'); fs.writeFileSync(f, keep); }
+    if (fs.statSync(f).size > 1024 * 1024) { const keep = fs.readFileSync(f, 'utf8').split('\n').slice(-3000).join('\n'); fs.writeFileSync(f, keep); } // 10분 생존 기록 포함 약 2주치
   } catch {}
 }
 const quitWith = (reason) => { quitReason = reason; app.quit(); };
-app.whenReady().then(() => lifeLog('start', 'v' + app.getVersion(), 'pid ' + process.pid));
+app.whenReady().then(() => {
+  lifeLog('start', 'v' + app.getVersion(), 'pid ' + process.pid);
+  // 진단 강화(2026-10, 밤사이 종료 기록 없이 사라지는 문제): 생존 기록·잠자기/깨어남·화면 잠금
+  // 10분마다 생존 기록 + 프로세스별 CPU(직전 기록 이후 평균, %) — 발열 원인을 본체/그래픽/화면 중 어디인지 가르기 위해
+  app.getAppMetrics(); // 기준점
+  setInterval(() => {
+    let cpu = '';
+    try { const by = {}; for (const m of app.getAppMetrics()) { const k = m.type === 'Tab' ? 'renderer' : m.type === 'Browser' ? 'main' : m.type.toLowerCase(); by[k] = (by[k] || 0) + (m.cpu ? m.cpu.percentCPUUsage : 0); }
+      cpu = ' cpu ' + Object.entries(by).map(([k, v]) => k + '=' + v.toFixed(1) + '%').join(' '); } catch {}
+    lifeLog('alive', 'rss ' + Math.round(process.memoryUsage().rss / 1048576) + 'MB' + cpu);
+  }, 10 * 60 * 1000);
+  try {
+    const { powerMonitor } = require('electron');
+    for (const ev of ['suspend', 'resume', 'lock-screen', 'unlock-screen', 'shutdown', 'user-did-become-active', 'user-did-resign-active'])
+      powerMonitor.on(ev, () => lifeLog('power', ev));
+  } catch {}
+});
+// 종료 신호: 기록하고 정상 종료 절차를 밟는다(SIGKILL은 잡을 수 없음 → 마지막 alive 시각으로 추정)
+for (const sig of ['SIGTERM', 'SIGHUP', 'SIGINT']) process.on(sig, () => { lifeLog('signal', sig); quitWith('signal-' + sig); });
+process.on('exit', (code) => lifeLog('exit', 'code ' + code));
 process.on('uncaughtException', (e) => lifeLog('uncaughtException', String((e && e.stack) || e)));
 process.on('unhandledRejection', (e) => lifeLog('unhandledRejection', String((e && e.stack) || e)));
 // 화면 프로세스가 죽으면 기록하고 그 창을 다시 불러온다(펫 창들은 렌더러 하나를 공유 → 죽으면 펫이 전부 사라져 '앱이 꺼진' 것처럼 보임)

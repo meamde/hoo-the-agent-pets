@@ -14,8 +14,9 @@
   /* ── 패널 ───────────────────────────────── */
   #panel {
     position: absolute;
-    width: 460px;
-    max-height: 520px;
+    /* 창(460×520)을 꽉 채운다. 내용 높이만큼만 그리면 투명 창이 불투명하게 그려질 때(실측) 아래가 빈 칸으로 남는다 */
+    inset: 0;
+    width: 100%; height: 100%;
     background: rgba(28, 27, 26, .96);
     border: 1px solid rgba(255,255,255,.12);
     border-radius: 14px;
@@ -59,7 +60,7 @@
     overflow-y: auto;
     border-top: 1px solid rgba(255,255,255,.08);
   }
-  .tab-body.active { display: flex; }
+  .tab-body.active { display: flex; flex: 1; min-height: 0; }
 
   input[type=text], textarea {
     width: 100%;
@@ -190,7 +191,7 @@
   /* 잡담 */
   #chat-log {
     display: flex; flex-direction: column; gap: 8px;
-    min-height: 180px; max-height: 300px;
+    flex: 1; min-height: 120px;
     overflow-y: auto;
     padding: 4px 2px;
   }

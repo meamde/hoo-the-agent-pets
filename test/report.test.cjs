@@ -1,0 +1,55 @@
+// 최종 보고 보기: 트랜스크립트에서 마지막 턴의 답변·요청을 뽑고, 마크다운 일부를 안전하게 렌더한다.
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('fs'), os = require('os'), path = require('path');
+const { claudeReport, codexReport, markdown, renderReportHtml } = require('../lib/report');
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pets-report-'));
+const line = (o) => JSON.stringify(o) + '\n';
+const ts = '2026-10-19T08:00:00.000Z';
+const user = (content, extra = {}) => line({ type: 'user', timestamp: ts, ...extra, message: { role: 'user', content } });
+const asst = (content) => line({ type: 'assistant', timestamp: ts, message: { role: 'assistant', content } });
+
+test('Claude: 마지막 도구 호출 뒤의 글만 최종 보고, 요청은 그 턴의 사람 프롬프트', () => {
+  const f = path.join(dir, 'c.jsonl');
+  fs.writeFileSync(f, user('이전 요청') + asst([{ type: 'text', text: '이전 답' }]) +
+    user('고쳐줘') + user('<system-reminder>무시</system-reminder>', { isMeta: true }) +
+    asst([{ type: 'text', text: '코드부터 봅니다' }]) + asst([{ type: 'tool_use', id: 't', name: 'Bash', input: {} }]) +
+    user([{ type: 'tool_result', tool_use_id: 't', content: 'ok' }]) +
+    asst([{ type: 'text', text: '## 고쳤어요' }]) + asst([{ type: 'text', text: '- 첫째' }]) + line({ type: 'file-history-snapshot' }));
+  const r = claudeReport(f);
+  assert.equal(r.prompt, '고쳐줘');
+  assert.equal(r.text, '## 고쳤어요\n\n- 첫째');
+  assert.ok(r.tsMs);
+});
+
+test('Claude: 도구로 끝난 턴이면 그 턴의 마지막 글', () => {
+  const f = path.join(dir, 'c2.jsonl');
+  fs.writeFileSync(f, user('해줘') + asst([{ type: 'text', text: '중간 설명' }, { type: 'tool_use', id: 't', name: 'Bash', input: {} }]) + user([{ type: 'tool_result', tool_use_id: 't', content: 'ok' }]));
+  assert.equal(claudeReport(f).text, '중간 설명');
+});
+
+test('Codex: 마지막 요청 뒤의 final_answer (새 형식 user 메시지·환경 문맥 건너뜀)', () => {
+  const f = path.join(dir, 'x.jsonl');
+  const ri = (payload) => line({ type: 'response_item', timestamp: ts, payload });
+  fs.writeFileSync(f, ri({ type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>…</environment_context>' }] }) +
+    ri({ type: 'message', role: 'user', content: [{ type: 'input_text', text: '문맥\n## My request:\n서버 봐줘' }] }) +
+    ri({ type: 'message', role: 'assistant', phase: 'commentary', content: [{ type: 'output_text', text: '확인 중' }] }) +
+    ri({ type: 'message', role: 'assistant', phase: 'final_answer', content: [{ type: 'output_text', text: '정상이에요' }] }));
+  const r = codexReport(f);
+  assert.equal(r.prompt, '서버 봐줘'); assert.equal(r.text, '정상이에요');
+});
+
+test('마크다운: 제목·중첩 목록·번호 목록·표·코드 블록, HTML과 javascript: 링크는 글자로', () => {
+  const h = markdown('# 제목\n- a\n  - b\n- c\n\n1. one\n2. two\n\n| A | B |\n|---|---|\n| `x` | <img src=x onerror=alert(1)> |\n\n```\n<b>raw</b>\n```\n[ok](https://e.com) [bad](javascript:alert(1))');
+  assert.match(h, /<h2>제목<\/h2>/);
+  assert.match(h, /<ul><li>a<ul><li>b<\/li><\/ul><\/li><li>c<\/li><\/ul>/);
+  assert.match(h, /<ol><li>one<\/li><li>two<\/li><\/ol>/);
+  assert.match(h, /<td><code>x<\/code><\/td><td>&lt;img/);
+  assert.match(h, /<pre><code>&lt;b&gt;raw&lt;\/b&gt;<\/code><\/pre>/);
+  assert.match(h, /<a href="https:\/\/e.com">ok<\/a>/);
+  assert.ok(!/href="javascript/.test(h) && !/<img/.test(h));
+});
+
+test('보고 HTML: 스크립트 금지 CSP, 제목·요청 escape', () => {
+  const h = renderReportHtml({ title: '<x>', cwd: '~/p', provider: 'claude', prompt: '<s>', text: '끝', tsMs: Date.parse(ts) });
+  assert.match(h, /default-src 'none'/); assert.ok(!/<script/i.test(h));
+  assert.match(h, /&lt;x&gt;/); assert.match(h, /&lt;s&gt;/);
+});

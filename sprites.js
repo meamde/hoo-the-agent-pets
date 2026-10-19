@@ -174,16 +174,23 @@
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const c = g[y][x]; if (!c) continue; ctx.fillStyle = pal[c] || '#f0f'; ctx.fillRect(x * s, y * s, s, s); }
   }
 
-  // ── 살아있는 스프라이트: 상태를 받아 12fps로 캔버스를 갱신 ──
+  // ── 살아있는 스프라이트: 상태를 받아 캔버스를 갱신 ──
+  // 발열 최적화(2026-10): 쉬는 상태는 초당 4번만 계산하고, 직전과 같은 그림이면 칠하지 않는다(창 합성이 일어나지 않음).
+  // 화면 루프(rAF)와 분리된 자체 시계로 돈다 → 펫 창이 가만히 있어도 눈 깜빡임은 이어지고, 일시정지(잠자기·잠금) 가능.
   const FPS = 12;
+  const SLOW_FPS = 4, SLOW_STATES = new Set(['idle', 'sleep']);
   const live = new Set();
+  let clock = null, paused = false;
+  const ensureClock = () => { if (!clock && !paused && live.size) clock = setInterval(() => DotSprite.tickAll(performance.now()), Math.round(1000 / FPS)); };
+  const stopClock = () => { if (clock) { clearInterval(clock); clock = null; } };
+  const gridKey = (g) => g.map(r => Array.isArray(r) ? r.join(',') : r).join('|');
   class DotSprite {
     constructor(canvas, kind, pal, scale) {
       this.canvas = canvas; this.kind = kind; this.pal = pal || 'claude';
       this.state = 'idle'; this.stateSince = 0; this.lastFrame = -1;
       this.canvas.style.imageRendering = 'pixelated';
       this.setScale(scale || (kind === 'mother' ? 4 : 3));
-      live.add(this);
+      live.add(this); ensureClock();
       this.draw(performance.now() / 1000, true);
     }
     get W() { return this.kind === 'mother' ? MW : CW; }
@@ -195,20 +202,25 @@
       if (!table[s]) s = 'idle';
       if (s === this.state) return;
       if (this.state === 'fall' && s !== 'drag') s = 'land'; // fall → 다른 상태 = 착지: 잠깐 흙먼지
-      this.state = s; this.stateSince = performance.now() / 1000; this.lastFrame = -1;
+      this.state = s; this.stateSince = performance.now() / 1000; this.lastFrame = -1; this.lastKey = null;
     }
     draw(t, force) {
-      const frame = Math.floor(t * FPS);
+      const fps = SLOW_STATES.has(this.state) ? SLOW_FPS : FPS;
+      const frame = Math.floor(t * fps) + (fps === FPS ? 0 : 1e9); // 속도가 바뀌면 프레임 번호도 새로
       if (!force && frame === this.lastFrame) return;
       this.lastFrame = frame;
       const table = this.kind === 'mother' ? MOTHER : CHICK;
       const dt = t - this.stateSince;
       if (this.state === 'land' && dt > 0.6) this.state = 'idle';
       const f = table[this.state] || table.idle;
-      paint(this.canvas, f(t, dt), PAL[this.pal] || PAL.claude, this.scale);
+      const g = f(t, dt), key = gridKey(g) + '#' + this.pal + '#' + this.scale;
+      if (!force && key === this.lastKey) return; // 그림이 같으면 칠하지 않음
+      this.lastKey = key;
+      paint(this.canvas, g, PAL[this.pal] || PAL.claude, this.scale);
     }
-    destroy() { live.delete(this); }
-    static tickAll(nowMs) { const t = nowMs / 1000; for (const s of live) s.draw(t, false); }
+    destroy() { live.delete(this); if (!live.size) stopClock(); }
+    static tickAll(nowMs) { if (paused) return; const t = nowMs / 1000; for (const s of live) s.draw(t, false); }
+    static setPaused(p) { paused = !!p; if (paused) stopClock(); else { ensureClock(); for (const s of live) s.lastKey = null; } }
     // 정지 프레임 (아이콘·목업·시트용)
     static frame(kind, state, t) { const table = kind === 'mother' ? MOTHER : CHICK; return (table[state] || table.idle)(t || 0, 0.2); }
   }

@@ -34,7 +34,7 @@
   /* 기본 캐릭터(도트 어미새)는 sprites.js가 캔버스에 그린다. 정수 배율 + 픽셀 보간 없음 */
   canvas.msprite { image-rendering: pixelated; }
   /* 애니메이션 상태 */
-  #pet.anim-idle .msprite   { animation: breathe 2.4s ease-in-out infinite; }
+  /* 발열 최적화(2026-10): 쉬는 동안 숨쉬기 애니메이션 없음 — 무한 애니메이션은 창을 초당 60번 다시 합성시킨다 */
   #pet.anim-walk .msprite   { animation: walkbob .45s ease-in-out infinite; }
   #pet.anim-drag .msprite   { animation: dragswing .8s ease-in-out infinite; }
   #pet.anim-sleep .msprite  { animation: sleepy 3.5s ease-in-out infinite; }
@@ -281,7 +281,7 @@
     padding: 9px 16px;
     border-width: 2.5px; border-radius: 15px;
     box-shadow: 0 6px 22px rgba(0,0,0,.5), 0 0 0 5px rgba(217,119,87,.22);
-    animation: spop .3s cubic-bezier(.34,1.56,.64,1), bubbleglow 1.4s ease-in-out .3s infinite;
+    animation: spop .3s cubic-bezier(.34,1.56,.64,1), bubbleglow 1.4s ease-in-out .3s 4; /* 4번만 반짝(무한 반복은 발열) */
   }
   .spet .sbubble.big::after { margin-left: -8px; border-width: 8px; }
   @keyframes bubbleglow {
@@ -307,10 +307,10 @@
   /* ── 스케일 레이어 (.sbounce, 안쪽) — 바닥(origin 50% 100%) 기준 늘었다 줄었다 ──
      ★ translateY(위아래 이동)는 금지: 바닥점을 위아래로 움직여 "바닥 기준 갸우뚱"을 깬다.
        대신 바닥 고정 scaleY(위로만 늘고 바닥은 붙어있음)로 생동감을 준다. */
-  .spet.anim-idle .sbounce { animation: sp-idle 1.7s ease-in-out infinite; }   /* 숨쉬듯 늘썩 */
+  /* 쉬는 세션펫도 숨쉬기 없음(발열 최적화). 도트 캐릭터의 눈 깜빡임·두리번은 sprites.js가 가끔만 그린다 */
   .spet.anim-walk .sbounce { animation: sp-bounce .5s ease-in-out infinite; }  /* 걷기 늘썩 */
   .spet.anim-work .sbounce { animation: sp-work .6s ease-in-out infinite; }    /* 작업 중 늘썩 */
-  .spet.anim-done .sbounce { animation: sp-jump 1.6s cubic-bezier(.28,.84,.42,1) infinite; }
+  .spet.anim-done .sbounce { animation: sp-jump 1.6s cubic-bezier(.28,.84,.42,1) 6; } /* 6번(약 10초) 뛰고 멈춤 */
   .spet.anim-fall .sbounce { animation: none; transform: scaleY(1.15) scaleX(.9); }
   @keyframes sp-idle   { 0%,100% { transform: scaleY(1) scaleX(1); }
                          50%     { transform: scaleY(1.05) scaleX(.97); } }
@@ -348,7 +348,7 @@
   .spet.alert-done { --halo: #5bb85c; }
   .spet.alert-wait { --halo: #e6952f; }
   /* 알림 중엔 점프(스케일 레이어) — done/wait/form 모두 통통 튀어 시선을 끈다 */
-  .spet.alerting .sbounce { animation: sp-jump 1.6s cubic-bezier(.28,.84,.42,1) infinite; }
+  .spet.alerting .sbounce { animation: sp-jump 1.6s cubic-bezier(.28,.84,.42,1) 6; }
 
   /* ── 에스컬레이션: 오래 미확인 시 화면을 어둡게(딤) → 알림 펫이 스포트라이트처럼 부각 ──
      투명 오버레이라 z-index:-1이면 배경(데스크탑)만 어두워지고 펫(z:9)·메인펫·패널은 그대로 위에 밝게 뜬다. */
@@ -364,3 +364,6 @@
   .spet[data-provider="codex"] .slabel, .spet[data-provider="codex"] .sbubble { border-color:#8b95f3; }
   .spet[data-provider="codex"] .sbubble::after { border-top-color:#8b95f3; }
   #hpbars[data-provider="codex"] .hptrack { border-color:#8b95f3; }
+
+  /* 잠자기·화면 잠금 중: 모든 CSS 애니메이션 정지(main → pet-event 'power') */
+  body.power-paused *, body.power-paused *::before, body.power-paused *::after { animation-play-state: paused !important; }

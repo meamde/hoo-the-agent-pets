@@ -223,6 +223,13 @@ git log --format=%B | grep -iE "회사명|사내프로젝트명"   # 커밋 메�
 - 검증: 폼 모드 ON + "사용자만 아는 정보가 필요한" 프롬프트로 `claude -p` → `docs/form/*.json`이 스키마대로 생성되는지 확인. 렌더는 임시로 폼 창을 `capturePage`.
 - 폼은 이제 프로젝트 밖 공용 폴더(`~/Library/claude-session-pets-forms/`)에 저장되므로 저장소를 오염시키지 않는다(구버전 `docs/form/`은 `.gitignore` 유지).
 
+## 최종 보고 보기 (`lib/report.js`, 2026-10)
+
+완료 알림(🎉 작업 완료! (클릭)) 펫을 클릭하거나 우클릭 → '📝 최종 보고 보기'를 누르면, 그 세션의 마지막 턴 답변을 폼 창과 같은 밝은 문서형 창으로 연다(`open-report` IPC, 창 하나 재사용).
+- **Claude**: `<sid>.jsonl`(cwd 인코딩 폴더 → 없으면 모든 프로젝트 폴더에서 같은 이름 → sid 모르면 cwd의 최신 세션) 꼬리 1MB에서 **마지막 도구 호출 뒤의 assistant 텍스트** + 그 턴의 사람 프롬프트(`isMeta`·`<system-reminder>` 등은 건너뜀). 도구로 끝난 턴이면 그 턴의 마지막 글.
+- **Codex**: rollout에서 마지막 요청 뒤의 assistant 메시지(`commentary` 제외). 새 형식엔 `user_message` 이벤트가 없어 user 메시지 항목의 `## My request:` 뒤를 요청으로 쓴다.
+- 렌더: 마크다운 일부(제목·중첩 목록·번호 목록·표·코드 블록·인용·구분선·`코드`·**굵게**·http 링크). escape 먼저 → XSS 안전, 창에 스크립트 없음(CSP `default-src 'none'`), 링크는 `shell.openExternal`. 테스트 `test/report.test.cjs`.
+
 ## 패키징 (.app)
 
 사용자는 `/Applications/Hoo.app`으로 실행한다(2026-09 표시 이름을 Claude Session Pets → **Hoo**로 변경. 사용자 요청으로 식별자도 변경: 번들 식별자 `com.meamde.hoo`(`build-app.sh`가 `--app-bundle-id`로 고정 — 패키저 기본값은 표시 이름에서 만들어짐), 패키지 이름 `hoo` → userData가 `~/Library/Application Support/hoo`로 바뀌어 `main.js` 맨 위 `migrateUserData()`가 첫 실행 때 옛 `claude-session-pets` 폴더를 캐시만 빼고 복사. 식별자가 바뀌어 손쉬운 사용 권한은 한 번 다시 허용 필요. **훅·상태·폼 수신함 경로(`~/.claude/session-pets-*`, `~/Library/claude-session-pets-forms`, `.session-pets/`)는 유지** — 실행 중인 세션들이 이 경로로 상태를 쓰고 폼을 주고받아서. `build-app.sh`가 옛 이름 앱을 끄고 휴지통으로) (독에 등록). **코드 수정 후 반드시 재패키징**:
@@ -249,7 +256,18 @@ open "/Applications/Hoo.app"
 ### 수명 기록 · 조용한 종료 방지 (2026-09)
 - 실측: 밤사이 앱이 꺼졌는데 충돌 보고·재부팅·시스템 로그가 모두 없어 원인을 못 찾았다. → `~/Library/Application Support/hoo/hoo-lifecycle.log`에 시작·종료 이유(`quitWith(reason)`: `tray-menu`/`panel-button`/`update-install`, 그대로 `system`이면 macOS가 끝낸 것)·`render-process-gone`·`child-process-gone`·잡히지 않은 예외를 남긴다(256KB 넘으면 최근 400줄만).
 - `window-all-closed`에서 **더는 `app.quit()` 하지 않는다**(메뉴 막대 앱). 화면 프로세스가 죽으면 기록 후 그 창을 1초 뒤 `reload()`(펫 창들은 렌더러 공유라 죽으면 전부 사라져 꺼진 것처럼 보임).
+- **진단 강화(2026-10)**: 10분마다 `alive rss NMB`, `power suspend/resume/lock-screen/unlock-screen/shutdown`, `exit code N`, `crashReporter.start({uploadToServer:false})`(덤프는 `userData/Crashpad`, 외부 전송 없음). SIGTERM/SIGHUP/SIGINT 핸들러도 걸었지만 **실측: Electron이 SIGTERM을 먼저 받아 정상 종료로 처리** → 기록엔 `quit system` + `exit code 0`으로 남는다.
+- **실측 분석(2026-10)**: 밤을 넘긴 4번 모두 `quit` 줄 없이 다음 날 `start`만 있었다 → SIGTERM·로그아웃 같은 정상 종료 요청이 아니라 **SIGKILL 또는 기록할 틈 없는 충돌**. 같은 기간 다른 앱(Chrome·Notion 등)은 살아 있었고, 충돌 보고서·메모리 압박(jetsam) 보고서에 Hoo는 없었다. 다음엔 마지막 `alive`·`power` 줄과 Crashpad 덤프로 시점과 원인을 가를 것.
 - 다음에 "앱이 꺼져 있다"면 이 파일의 마지막 줄부터 볼 것.
+
+### 발열 최적화 (2026-10) — "계속 확인·계속 그리기" → "변화가 있을 때만"
+- 측정(`ps` CPU 시간 60초 평균): 최적화 전 Hoo 합계 **58%**(본체 17.5%·GPU 28%·화면 2개 각 6~8%). 본체는 1초마다 `ps`+`lsof`+트랜스크립트(외부 명령만 ~80ms/s).
+- **세션 감지**: `lib/petwins.js` 1초 폴링 → `fs.watch`(`~/.claude/sessions`·상태 파일 폴더·Codex 상태 폴더, 250ms 묶음) + 5초 점검, 완료 디바운스 시각에 맞춰 한 번 더. `lsof`는 (pid+명령) 캐시에 없는 새 세션만(`cwdCache`). 결과: **본체 17.5% → 0.2%**.
+- **폼**: 펫마다 2초 폴링 → 폼 폴더 `fs.watch` → `forms-changed` 이벤트, 15초 점검(Codex 프로젝트 폴더 폼 대비).
+- **그리기**: 펫·메인펫 rAF는 걷기·낙하·드래그·작별·편집 중에만, 쉬면 다음 행동 시각 타이머 하나. 도트(`sprites.js`)는 자체 시계, 쉬는 상태 4fps + 같은 그림이면 칠하지 않음. 쉬는 숨쉬기 애니메이션 제거, 완료 점프 6회·말풍선 반짝 4회로 제한. 걷는 동안 창 이동 초당 30번. 쉬는 펫은 1~2분에 한 번 80~240px 산책(사용자 선택 '가끔 산책').
+- **잠자기·화면 잠금**: `powerMonitor` → 모든 창에 `power` 이벤트 → 루프·도트 시계·CSS 애니메이션(`body.power-paused`) 정지, 감지도 멈춤. 실측: 잠금 2시간 동안 Hoo ≈ 0%.
+- **사용량**: `claude -p /usage` 5분 → 15분(잠금 중 건너뜀).
+- 최적화 후 첫 측정(재시작 직후): 합계 37%(본체 0.2%, GPU 22~32%). **WindowServer 46%는 Hoo를 꺼도 40%** → 대부분 Hoo와 무관. 실제 펫 페이지를 단독 창으로 띄운 실험은 창당 0.1~0.4%라 남은 GPU 원인은 미확정 → `alive` 줄에 `app.getAppMetrics()` 프로세스별 CPU를 남겨 깨어 있을 때 가린다.
 
 ### 자동 업데이트 (`lib/updater.js`, 2026-09)
 - 개발자 인증서가 없어 Squirrel/`electron-updater`는 못 쓴다 → 앱이 직접 처리(사용자 결정: 인증서 없이, **알림 후 클릭 설치**, 앱 시작 때 + 6시간마다 확인).
@@ -326,6 +344,8 @@ open "/Applications/Hoo.app"
 18. **자동 업데이트·조용한 종료 방지 + Hoo 1.0.2 (2026-09)** — `lib/updater.js`(GitHub 최신 릴리스 확인 → 메인펫 알림 → 클릭 설치 → 식별자·버전·서명 확인 후 교체), 수명 기록 파일·`window-all-closed`에서 종료 안 함·죽은 렌더러 다시 불러오기, `claude agents` 등 세션 아닌 하위 명령과 등록 파일로 들어온 `bg-spare` 제외.
 
 19. **폼 추가 요청 칸·쉬는 세션 '작업 중' 고착 수정 + Hoo 1.0.3 (2026-10)** — 폼 맨 끝 `#extra`(`__extra` → `■ 추가 요청`), 상태 판정에 세션 등록 파일 `status` 우선·오래된 idle 훅 신뢰(`decideSessionState`).
+
+20. **발열 최적화·최종 보고 보기 + Hoo 1.1.0 (2026-10)** — 감지·폼을 `fs.watch` 기반으로, 그리기는 필요할 때만(쉬면 가끔 산책), 잠자기·잠금 중 정지(위 '발열 최적화' 절). 완료 펫 클릭·우클릭으로 마지막 턴 답변을 문서형 창으로(`lib/report.js`). 수명 기록에 프로세스별 CPU·전원 이벤트. 사용자 지정으로 1.1.0(끝자리 규칙의 예외).
 
 ## 테스트 방법
 
