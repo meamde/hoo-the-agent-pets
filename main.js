@@ -8,6 +8,7 @@ const { CodexProvider } = require('./lib/codex');
 const codexHooks = require('./lib/codex-hooks');
 const { createUpdater } = require('./lib/updater');
 const report = require('./lib/report');
+const { codeBlock, HL_CSS } = require('./lib/highlight');
 let updater = null;
 const codex = new CodexProvider();
 
@@ -216,7 +217,7 @@ FORM_INSTR = '''
 - cwd: 반드시 정확히 "<CWD>" 로 넣어라(답변을 이어갈 작업 폴더).
 - sessionName: 답을 이 세션 터미널로 정확히 돌려받기 위한 것. 폼을 만들기 전에 ListAgents(또는 /list-agents 첫 줄 "This session: <이름>")로 '네 세션 이름'을 확인해 그 이름을 넣어라. 확인이 안 되면 이 필드는 생략해도 된다(앱이 sessionId로 폴백).
 approve는 승인/거절/수정요청 라디오로 렌더된다. options는 select/radio/checkbox에만 쓴다. 하나의 폼에 여러 항목을 담아도 된다. 모든 선택형 항목에는 앱이 '직접 입력' 선택지와 '첨언' 칸을 자동으로 붙이니 '기타/직접입력' 같은 선택지는 넣지 마라. 응답의 '첨언'은 고른 처리를 따르되 참고하라는 뜻이다.
-가독성: heading은 한 줄로 짧게. detail·proposal은 한 줄에 한 요점만 쓰고 요점마다 줄바꿈으로 나눠라(긴 한 문단 금지). 코드·파일·함수·설정 이름은 \`백틱\`으로 감싸라. 선택지는 짧은 본문 뒤 괄호에 부연을 붙이면 부연이 아래 작은 글씨로 표시된다.
+가독성: heading은 한 줄로 짧게. detail·proposal은 한 줄에 한 요점만 쓰고 요점마다 줄바꿈으로 나눠라(긴 한 문단 금지). 코드·파일·함수·설정 이름은 \`백틱\`으로 감싸라. 선택지는 짧은 본문 뒤 괄호에 부연을 붙이면 부연이 아래 작은 글씨로 표시된다. 코드 조각·변경 전후(diff)를 보여줄 땐 detail·proposal에 \`\`\`언어 … \`\`\` 코드 블록을 써라(문법 색·diff 줄 색이 입혀진다. 10~20줄 이내로).
 요약·그림(선택 필드, 적극 사용): 항목마다 "summary"(결론 한 줄)를 넣고 detail은 3~5줄로 줄여라. 흐름·상태 전이·전후 비교는 글 대신 "diagram": [{"label": "현재", "steps": ["요청", {"text": "캐시 확인 안 함", "tone": "bad"}, "느림"]}, {"label": "수정 후", "steps": ["요청", "캐시 확인", {"text": "빠른 응답", "tone": "good"}]}] 로 그려라(tone: bad|good|warn|now, 단계에 "note"로 작은 설명 가능). 여러 대상 비교는 "table": {"columns": [...], "rows": [[...], ...]} 로.'''
 d = os.path.join(home, ".claude", "session-pets-status")
 try:
@@ -1392,11 +1393,15 @@ function renderFormHtml(form, ctx) {
     return t.replace(/\u0000(\d+)\u0000/g, (_, i) => '<code>' + escHtml(codes[+i]) + '</code>').replace(/\n/g, '<br>');
   };
   const SENT = /(?<=[가-힣A-Za-z0-9)\]%][.!?])\s+(?=\S)/; // 문장 끝(마침표 뒤 공백). v1.2.3·e.g. 같은 점은 공백이 없어 안 끊김
-  const rich = (t) => String(t == null ? '' : t).split(/\n\s*\n/).map(para => {
+  // \`\`\`언어 코드 블록은 먼저 떼어 문법 색을 입힌다(lib/highlight.js — 보고 창과 같은 테마)
+  const rich = (t) => { const blocks = []; return String(t == null ? '' : t)
+    .replace(/(^|\n)[ \t]*\`\`\`([\w+.#-]*)[^\n]*\n([\s\S]*?)(?:\n[ \t]*\`\`\`[ \t]*(?=\n|$)|$)/g, (_, pre, lang, code) => pre + '\n\u0001' + (blocks.push(codeBlock(code, lang)) - 1) + '\u0001\n\n')
+    .split(/\n\s*\n/).map(para => {
     para = para.trim(); if (!para) return '';
+    if (/^\u0001\d+\u0001$/.test(para)) return blocks[+para.slice(1, -1)];
     const sents = !para.includes('\n') && para.length > 110 ? para.split(SENT) : [para];
     return sents.length > 1 ? '<ul class="sents">' + sents.map(x => '<li>' + inline(x) + '</li>').join('') + '</ul>' : '<p>' + inline(para) + '</p>';
-  }).join('');
+  }).join(''); };
   // 선택지 "본문 (부연)" → 본문 + 아래 작은 부연 줄 (값은 원문 그대로)
   // 흐름도: diagram = [{ label, steps: [단계 | {text, tone:'bad'|'good'|'warn'|'now', note}] }] 또는 단계 배열 하나
   const TONES = new Set(['bad', 'good', 'warn', 'now']);
@@ -1480,7 +1485,7 @@ function renderFormHtml(form, ctx) {
   *{box-sizing:border-box}
   html{scroll-padding-top:calc(var(--head) + 16px)}
   body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI",sans-serif;line-height:1.72;font-size:15.5px;-webkit-font-smoothing:antialiased}
-  .wrap{max-width:1180px;margin:0 auto;padding:0 32px}
+  .wrap{margin:0 auto;padding:0 clamp(16px,3vw,44px)} /* 폭 고정 없음: 창 크기를 바꾸면 그대로 늘고 줄어든다(사용자 요청 2026-10) */
   header{position:sticky;top:0;z-index:2;background:rgba(247,245,242,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
   header .wrap{padding-top:20px;padding-bottom:14px}
   header h1{margin:0 0 4px;font-size:21px;line-height:1.4;letter-spacing:-.01em}
@@ -1556,7 +1561,7 @@ function renderFormHtml(form, ctx) {
   .fmanual::placeholder,.fin::placeholder{color:#aaa096}
   /* 넓은 창: 2단 — 왼쪽 설명, 오른쪽 선택지(스크롤해도 따라옴) */
   @media (min-width: 980px){
-    .cbody{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(300px,1fr);gap:28px;align-items:start}
+    .cbody{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:28px;align-items:start}
     .ask{margin-top:0;padding-top:0;border-top:none;position:sticky;top:calc(var(--head) + 16px)}
   }
   footer{position:fixed;bottom:0;left:0;right:0;background:rgba(247,245,242,.96);backdrop-filter:blur(8px);border-top:1px solid var(--line)}
@@ -1579,6 +1584,7 @@ function renderFormHtml(form, ctx) {
   #sendmsg{flex:none;max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @keyframes slide{0%{left:-35%}100%{left:100%}}
   #sendstate[hidden]{display:none}
+  ${HL_CSS}
 </style></head>
 <body>
   <header><div class="wrap"><h1>${escHtml(form.title || '세션 입력')}</h1><p>${escHtml(form.intro || '선택/입력 후 전송하면 이 세션이 이어서 작업합니다.')}</p></div></header>
@@ -1771,7 +1777,7 @@ ipcMain.handle('open-report', (_e, { provider, sessionId, cwd, name } = {}) => {
     if (!reportWin || reportWin.isDestroyed()) {
       let fwa = { width: 1400, height: 1000 }; try { fwa = screen.getPrimaryDisplay().workArea; } catch {}
       reportWin = new BrowserWindow({
-        width: Math.min(1000, fwa.width - 60), height: Math.min(920, fwa.height - 40), minWidth: 480, minHeight: 360, center: true,
+        width: Math.min(1100, fwa.width - 60), height: Math.min(920, fwa.height - 40), minWidth: 480, minHeight: 360, center: true,
         title, backgroundColor: '#f7f5f2', webPreferences: { preload: path.join(__dirname, 'report-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
       });
       // 본문 링크(http/https만 렌더됨)는 기본 브라우저로. 창 안 이동은 막는다

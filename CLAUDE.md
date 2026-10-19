@@ -44,6 +44,7 @@ git log --format=%B | grep -iE "회사명|사내프로젝트명"   # 커밋 메�
 - `report-preload.js` — 최종 보고 창 전용 IPC 브리지 (`window.report.send/close`)
 - `start.sh` — 개발 실행용 (`npx electron .` 백그라운드)
 - `build/icon.icns` — 앱 아이콘 (도트 어미 부엉이). `build/icon.html`(스쿼클 배경 + `DotSprites.paint` 24x, `../sprites.js` 상대 참조 — 레포 루트 기준 file://로 열어야 함)을 Electron `capturePage`로 1024 PNG → `sips`로 iconset → `iconutil -c icns`
+- `lib/report.js` · `lib/highlight.js` — 최종 보고 추출·렌더 / 코드 블록 문법 색(폼·보고 공용)
 - `lib/codex.js` · `lib/codex-ipc.js` · `lib/codex-hooks.js` · `lib/codex-hook.py` — Codex 연동(CLI/세션 기록, 데스크톱 IPC 호환 계층, 훅 설치기/훅 원본). 1.1.0에서 추가. 개요는 README "Codex 지원" 절
 - `assets/` — 세션 이름표용 서비스 아이콘(claude/codex)
 - `test/` — `npm test`(단위·폼) / `test:ui`(Electron 렌더) / `test:live`(읽기 전용 라이브). **`test/screenshots.cjs`** = README 스크린샷 생성기(더미 데이터, `npx electron test/screenshots.cjs` → `docs/screenshots/*.png`). 패키징 시 test/·docs/·AGENTS.md는 번들에서 제외
@@ -231,6 +232,8 @@ git log --format=%B | grep -iE "회사명|사내프로젝트명"   # 커밋 메�
 - **Claude**: `<sid>.jsonl`(cwd 인코딩 폴더 → 없으면 모든 프로젝트 폴더에서 같은 이름 → sid 모르면 cwd의 최신 세션) 꼬리 1MB에서 **마지막 도구 호출 뒤의 assistant 텍스트** + 그 턴의 사람 프롬프트(`isMeta`·`<system-reminder>` 등은 건너뜀). 도구로 끝난 턴이면 그 턴의 마지막 글.
 - **Codex**: rollout에서 마지막 요청 뒤의 assistant 메시지(`commentary` 제외). 새 형식엔 `user_message` 이벤트가 없어 user 메시지 항목의 `## My request:` 뒤를 요청으로 쓴다.
 - 렌더: 마크다운 일부(제목·중첩 목록·번호 목록·표·코드 블록·인용·구분선·`코드`·**굵게**·http 링크). escape 먼저 → XSS 안전, 링크는 `shell.openExternal`. 테스트 `test/report.test.cjs`.
+- **폭은 창을 따라간다(2026-10, 사용자 요청)**: 폼·보고 창 `.wrap`에 max-width 없음(좌우 여백 `clamp(16px,3vw,44px)`), 코드 블록 긴 줄은 줄바꿈(`pre-wrap`), 폼 2단 비율 2:1.
+- **코드 블록 문법 색(2026-10, 사용자 요청 'CLI처럼')**: `lib/highlight.js`(`codeBlock(code, lang)`·`HL_CSS`) — 외부 라이브러리 없이 정규식 한 번 훑기, 어두운 바탕 + 키워드·문자열·숫자·주석·함수·타입 색, diff는 줄 배경(+초록/-빨강/@@파랑), 언어 표시 없으면 내용으로 짐작. escape 후 span만 붙임. 보고 창 마크다운 펜스와 **폼 `rich()`의 \`\`\`언어 블록**이 같이 쓴다(폼 작성 지시문 `FORM_INSTR`에도 코드 블록 쓰라고 안내). 테스트 `test/report.test.cjs`.
 - **추가 명령 칸(2026-10)**: 창 아래 고정 입력칸 + [닫기]·[전송](⌘↩, 빈 칸이면 Esc=닫기). `report-preload.js`(`window.report.send/close`) → `report-send` IPC가 창을 열 때 기억한 `reportCtx`(provider·sessionId·cwd)로 `sendToSession`(패널 메시지와 같은 경로: 소켓 주입 → relay 폴백) → 성공 1.2초 뒤 자동 닫기. 스크립트는 이 하나뿐이고 CSP `script-src 'nonce-…'`(열 때마다 새 nonce)라 본문에 섞인 `<script>`는 escape되고 돌지도 않는다.
 - **폼 모드 연동(2026-10, 사용자 요청)**: 완료 펫 클릭으로 보고 창이 열리는 건 **그 세션이 폼 모드일 때만**(`formModeOn` = 훅과 같은 규칙: 가장 가까운 `<enc>`/`<enc>.off` → `.default-on`, Codex는 `<sid>`/`<sid>.off`). 끈 세션은 예전처럼 클릭=확인만. 우클릭 '최종 보고 보기'·패널 '보고 보기'는 명시적 요청이라 항상 연다. 설정 설명도 '입력 폼·최종 보고'로.
 

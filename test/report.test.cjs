@@ -43,7 +43,7 @@ test('마크다운: 제목·중첩 목록·번호 목록·표·코드 블록, HT
   assert.match(h, /<ul><li>a<ul><li>b<\/li><\/ul><\/li><li>c<\/li><\/ul>/);
   assert.match(h, /<ol><li>one<\/li><li>two<\/li><\/ol>/);
   assert.match(h, /<td><code>x<\/code><\/td><td>&lt;img/);
-  assert.match(h, /<pre><code>&lt;b&gt;raw&lt;\/b&gt;<\/code><\/pre>/);
+  assert.match(h, /<figure class="code">/); assert.ok(!/<b>raw/.test(h), '코드 안 HTML은 글자로');
   assert.match(h, /<a href="https:\/\/e.com">ok<\/a>/);
   assert.ok(!/href="javascript/.test(h) && !/<img/.test(h));
 });
@@ -54,4 +54,21 @@ test('보고 HTML: nonce 맞는 스크립트 하나만(추가 명령 칸), 제�
   assert.equal((h.match(/<script/g) || []).length, 1); assert.match(h, /<script nonce="abc123">/);
   assert.match(h, /id="cmd"/); assert.match(h, /Claude에게 이어서/);
   assert.match(h, /&lt;x&gt;/); assert.match(h, /&lt;s&gt;/);
+});
+
+const { codeBlock } = require('../lib/highlight');
+test('코드 블록 문법 색: 키워드·문자열·숫자·주석·함수, 언어 이름 표시', () => {
+  const h = codeBlock('const a = "x"; // 메모\nfoo(42)', 'js');
+  assert.match(h, /<figcaption>js<\/figcaption>/);
+  assert.match(h, /<span class="hl-kw">const<\/span>/); assert.match(h, /<span class="hl-st">&quot;x&quot;<\/span>/);
+  assert.match(h, /<span class="hl-cm">\/\/ 메모<\/span>/); assert.match(h, /<span class="hl-fn">foo<\/span>/); assert.match(h, /<span class="hl-nu">42<\/span>/);
+});
+test('diff는 줄 배경(추가·삭제·위치), 언어 표시 없어도 짐작', () => {
+  const h = codeBlock('@@ -1,2 +1,2 @@\n-old <x>\n+new\n same');
+  assert.match(h, /is-diff/); assert.match(h, /hl-dc/); assert.match(h, /<span class="hl-line hl-dd">-old &lt;x&gt;<\/span>/); assert.match(h, /hl-da">\+new/);
+});
+test('JSON 키는 속성 색, 셸은 변수·옵션 색, 코드 안 HTML은 escape', () => {
+  assert.match(codeBlock('{"name": "hoo", "n": 1}', 'json'), /<span class="hl-pr">&quot;name&quot;<\/span>/);
+  const sh = codeBlock('git commit -m "msg" $HOME', 'bash'); assert.match(sh, /hl-op">-m/); assert.match(sh, /hl-va">\$HOME/);
+  assert.ok(!/<script>/.test(codeBlock('<script>alert(1)</script>', 'js')));
 });
