@@ -122,7 +122,7 @@ function drainNotify() { if (!notifyQueue.length) { notifying = false; return; }
 
 // ── HP바 (사용량) ──
 function usageColor(pct) { return pct >= 90 ? '#e0453a' : pct >= 75 ? '#f5a623' : pct >= 50 ? '#e6c229' : '#57c060'; }
-function setHpBar(fillId, pctId, u) { const f = $('#' + fillId), p = $('#' + pctId); if (!u || typeof u.pct !== 'number') { f.style.width = '0%'; f.style.background = '#57c060'; p.textContent = '–'; return; } f.style.width = Math.max(0, Math.min(100, u.pct)) + '%'; f.style.background = usageColor(u.pct); p.textContent = u.pct + '%'; }
+function setHpBar(fillId, pctId, u) { const f = $('#' + fillId), p = $('#' + pctId); p.closest('.hprow').classList.toggle('stale', !!(u && u.stale)); p.title = u && u.stale ? '최근 확인에서 이 줄이 빠져 직전 값을 보여 줘요' : ''; if (!u || typeof u.pct !== 'number') { f.style.width = '0%'; f.style.background = '#57c060'; p.textContent = '–'; return; } f.style.width = Math.max(0, Math.min(100, u.pct)) + '%'; f.style.background = usageColor(u.pct); p.textContent = u.pct + '%'; }
 let usageSeq = 0, lastUsageAt = 0, lastActivity = Date.now(), resetTimer = null;
 async function refreshUsage(force) {
   lastUsageAt = Date.now();
@@ -135,16 +135,26 @@ async function refreshUsage(force) {
   const labels = document.querySelectorAll('#hpbars .hplbl');
   const hoursLabel = (w, dflt) => { const m = w && w.minutes; if (!m) return dflt; if (m >= 10080) return '주간'; if (m >= 1440) return Math.round(m / 1440) + 'd'; return Math.round(m / 60) + 'h'; };
   labels[0].textContent = hoursLabel(u?.session, '5h'); labels[1].textContent = hoursLabel(u?.weekAll, '주간');
-  const week = u && (u.weekAll || (u.weeks && u.weeks.find(w => /all models/i.test(w.model))));
+  const week = keepLast(provider, 'week', u && (u.weekAll || (u.weeks && u.weeks.find(w => /all models/i.test(w.model)))));
+  const session = keepLast(provider, 'session', u && u.session);
   // 초기화 감지: 한 구간 안에서 사용량은 줄지 않으므로, 직전 값보다 3%p 넘게 줄면 초기화된 것
-  const resets = [['session', u && u.session], ['week', week]].filter(([k, w]) => detectReset(provider, k, w));
-  setHpBar('hp-session', 'hp-session-pct', u && u.session);
+  const resets = [['session', session], ['week', week]].filter(([k, w]) => !(w && w.stale) && detectReset(provider, k, w));
+  setHpBar('hp-session', 'hp-session-pct', session);
   setHpBar('hp-week', 'hp-week-pct', week);
   if (resets.length) chargeUp(resets.map(([k]) => k), labels);
   // 가장 가까운 초기화 시각 직후에 다시 확인 (12시간 안쪽만 예약)
   clearTimeout(resetTimer);
-  const next = [u && u.session, week].map(w => w && w.resetAt).filter(t => t && t > Date.now() && t - Date.now() < 12 * 3600 * 1000).sort((a, b) => a - b)[0];
+  const next = [session, week].map(w => w && w.resetAt).filter(t => t && t > Date.now() && t - Date.now() < 12 * 3600 * 1000).sort((a, b) => a - b)[0];
   if (next) resetTimer = setTimeout(() => { if (!powerPaused) refreshUsage(true); }, next - Date.now() + 45000);
+}
+// 응답에서 한 줄이 빠지면(실측: 초기화 전인데 5h 줄이 잠깐 사라짐) 그 구간의 초기화 시각 전까지는 직전 값을 흐리게 보여 준다
+const lastGood = {};
+function keepLast(provider, kind, w) {
+  const k = provider + ':' + kind;
+  if (w && typeof w.pct === 'number') { lastGood[k] = { ...w, at: Date.now() }; return w; }
+  const g = lastGood[k]; if (!g) return w;
+  const valid = g.resetAt ? Date.now() < g.resetAt : Date.now() - g.at < 30 * 60 * 1000;
+  return valid ? { ...g, stale: true } : w;
 }
 // 사용량 기록(공급자·구간별)과 비교. 값이 없으면(초기화 직후 /usage에 줄이 잠깐 빠짐) 기록을 그대로 둔다 → 다음에 0%가 오면 잡힌다
 function detectReset(provider, kind, w) {

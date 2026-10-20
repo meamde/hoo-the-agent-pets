@@ -95,6 +95,7 @@
     background: #57c060; /* 기본 여유(초록). JS가 사용량에 따라 색 조정 */
     transition: width .5s ease, background .3s;
   }
+  .hprow.stale { opacity: .55; } /* 응답에서 빠져 직전 값을 보여 주는 중 */
   .hppct {
     font-size: 9px; font-weight: 800; color: #fff; width: 26px; text-align: left;
     text-shadow: 0 1px 2px rgba(0,0,0,.9); flex: none;

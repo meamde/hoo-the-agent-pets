@@ -45,6 +45,12 @@ app.whenReady().then(async () => {
       await new Promise(r => setTimeout(r, 2100)); const bubble = document.getElementById('bubble').textContent;
       await refreshUsage(true); const again = document.querySelectorAll('.charge-dot').length; return { charging, dots, bubble, again }; })()`);
     if (!m3.charging || m3.dots < 10 || !/초기화/.test(m3.bubble)) throw Error('usage reset effect failed ' + JSON.stringify(m3));
+    // 응답에서 5h 줄이 빠져도(초기화 전) 막대를 비우지 않고 직전 값을 흐리게 유지, 초기화 연출도 안 띄움
+    const m4 = await m.js(`(async () => { window.smoke.setUsage({ session: { pct: 61, resets: 'x', resetAt: Date.now() + 3600000 }, weekAll: { pct: 30, resets: 'y' } }); await refreshUsage(true);
+      window.smoke.setUsage({ session: null, weekAll: { pct: 31, resets: 'y' } }); const before = document.querySelectorAll('.charge-dot').length; await refreshUsage(true);
+      const r = { pct: document.getElementById('hp-session-pct').textContent, stale: document.getElementById('hp-session-pct').closest('.hprow').classList.contains('stale'), charged: document.querySelectorAll('.charge-dot').length > before };
+      window.smoke.setUsage(null); return r; })()`);
+    if (m4.pct !== '61%' || !m4.stale || m4.charged) throw Error('missing usage line handling failed ' + JSON.stringify(m4));
     if (m.errors.length) throw Error('main console errors: ' + m.errors.join(' | '));
     // 3) 패널
     const pn = await open('panel.html', {}, 460, 520);

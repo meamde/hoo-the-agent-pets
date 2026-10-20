@@ -2053,6 +2053,13 @@ function parseUsage(text) {
   };
 }
 
+function logUsageAnomaly(out) {
+  try {
+    const f = path.join(app.getPath('userData'), 'usage-anomaly.log');
+    try { if (fs.statSync(f).size > 64 * 1024) fs.renameSync(f, f + '.old'); } catch {}
+    fs.appendFileSync(f, `--- ${new Date().toISOString()}\n${String(out || '(빈 응답)').slice(0, 1500)}\n`);
+  } catch {}
+}
 function fetchUsage() {
   if (usageInflight) return usageInflight;
   usageInflight = new Promise((resolve) => {
@@ -2068,6 +2075,8 @@ function fetchUsage() {
       clearTimeout(timer);
       const data = out.includes('%') ? parseUsage(out) : null;
       if (data) usageCache = { at: Date.now(), data };
+      // 실측(2026-10): 초기화 전인데 5h 줄이 잠깐 사라졌다 돌아옴 → 줄이 빠지거나 못 읽은 응답은 원문을 남겨 다음에 원인을 가른다(이 맥에만, 64KB 상한)
+      if (!data || !data.session || !data.weekAll) logUsageAnomaly(out);
       usageInflight = null;
       resolve(data);
     });
