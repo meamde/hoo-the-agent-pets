@@ -2034,13 +2034,14 @@ function parseResetAt(str, now = Date.now()) {
 }
 function parseUsage(text) {
   const grab = (label) => {
-    const m = text.match(new RegExp(label.replace(/[()]/g, '\\$&') + ':\\s*(\\d+)%\\s*used\\s*·\\s*resets\\s*(.+)'));
-    return m ? { pct: +m[1], resets: m[2].trim(), resetAt: parseResetAt(m[2]) } : null;
+    // ⚠️ 새 구간이 아직 시작 안 됐으면(쓴 게 없음) '0% used'만 오고 '· resets …'가 없다(실측) → 초기화 시각은 선택
+    const m = text.match(new RegExp(label.replace(/[()]/g, '\\$&') + ':\\s*(\\d+)%\\s*used(?:\\s*·\\s*resets\\s*(.+))?'));
+    return m ? { pct: +m[1], resets: (m[2] || '').trim(), resetAt: m[2] ? parseResetAt(m[2]) : null } : null;
   };
   const weeks = [];
-  const re = /Current week \(([^)]+)\):\s*(\d+)%\s*used\s*·\s*resets\s*(.+)/g;
+  const re = /Current week \(([^)]+)\):\s*(\d+)%\s*used(?:\s*·\s*resets\s*(.+))?/g;
   let m;
-  while ((m = re.exec(text))) weeks.push({ model: m[1].trim(), pct: +m[2], resets: m[3].trim(), resetAt: parseResetAt(m[3]) });
+  while ((m = re.exec(text))) weeks.push({ model: m[1].trim(), pct: +m[2], resets: (m[3] || '').trim(), resetAt: m[3] ? parseResetAt(m[3]) : null });
   const spans = [];
   const re2 = /Last (24h|7d)\s*·\s*(\d+) requests\s*·\s*(\d+) sessions/g;
   while ((m = re2.exec(text))) spans.push({ span: m[1], requests: +m[2], sessions: +m[3] });

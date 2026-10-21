@@ -37,4 +37,7 @@ test('사용량: 초기화 시각 해석(날짜 있음/없음), 주간 전체 �
   assert.equal(parseResetAt('곧', now), null);
   const u = parseUsage('Current session: 17% used · resets Oct 20 at 1:10am (Asia/Seoul)\nCurrent week (all models): 24% used · resets Oct 23 at 6am (Asia/Seoul)\n');
   assert.equal(u.weekAll.pct, 24); assert.ok(u.session.resetAt > 0 && u.weekAll.resetAt > u.session.resetAt);
+  // 새 5h 구간이 아직 시작 안 됐으면 초기화 시각 없이 '0% used'만 온다(실측) → 빠진 줄로 보지 말고 0%
+  const z = parseUsage('Current session: 0% used\nCurrent week (all models): 59% used · resets Oct 23 at 6am (Asia/Seoul)\n');
+  assert.equal(z.session.pct, 0); assert.equal(z.session.resetAt, null); assert.equal(z.weekAll.pct, 59);
 });
