@@ -233,7 +233,7 @@ git log --format=%B | grep -iE "회사명|사내프로젝트명"   # 커밋 메�
 ## 최종 보고 보기 (`lib/report.js`, 2026-10)
 
 완료 알림(🎉 작업 완료! (클릭)) 펫을 클릭하거나(폼 모드 세션) 우클릭 → '📝 최종 보고 보기'를 누르면, 그 세션의 마지막 턴 답변을 폼 창과 같은 밝은 문서형 창으로 연다(`open-report` IPC, 창 하나 재사용).
-- **Claude**: `<sid>.jsonl`(cwd 인코딩 폴더 → 없으면 모든 프로젝트 폴더에서 같은 이름 → sid 모르면 cwd의 최신 세션) 꼬리 1MB에서 **마지막 도구 호출 뒤의 assistant 텍스트** + 그 턴의 사람 프롬프트(`isMeta`·`<system-reminder>` 등은 건너뜀). 도구로 끝난 턴이면 그 턴의 마지막 글.
+- **Claude**: `<sid>.jsonl`(cwd 인코딩 폴더 → 없으면 모든 프로젝트 폴더에서 같은 이름 → sid 모르면 cwd의 최신 세션) 꼬리 1MB에서 **마지막 도구 호출 뒤의 assistant 텍스트** + 그 턴의 사람 프롬프트(`isMeta`·`<system-reminder>` 등은 건너뜀). 도구로 끝난 턴이면 그 턴의 마지막 글. **턴 경계(2026-10 실측 버그 '이전 답변과 합쳐져 나온다')**: 폼 답변·보고 창 추가 명령·패널 메시지는 소켓 주입이라 기록에 `isMeta` + `origin.kind:'peer'`(본문 `Another Claude session sent a message:`)로 남아 사람 프롬프트 판정에서 빠졌고 → 거슬러 올라가며 이전 턴 답변까지 이어 붙였다. `peer`·`task-notification` 시작 턴도 경계로 보고(peer는 안내 문구를 벗겨 요청으로 표시), `api-request-blob` 등 부기 항목은 건너뜀.
 - **Codex**: rollout에서 마지막 요청 뒤의 assistant 메시지(`commentary` 제외). 새 형식엔 `user_message` 이벤트가 없어 user 메시지 항목의 `## My request:` 뒤를 요청으로 쓴다.
 - 렌더: 마크다운 일부(제목·중첩 목록·번호 목록·표·코드 블록·인용·구분선·`코드`·**굵게**·http 링크). escape 먼저 → XSS 안전, 링크는 `shell.openExternal`. 테스트 `test/report.test.cjs`.
 - **폭은 창을 따라간다(2026-10, 사용자 요청)**: 폼·보고 창 `.wrap`에 max-width 없음(좌우 여백 `clamp(16px,3vw,44px)`), 코드 블록 긴 줄은 줄바꿈(`pre-wrap`), 폼 2단 비율 2:1.

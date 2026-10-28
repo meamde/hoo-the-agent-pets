@@ -26,6 +26,18 @@ test('Claude: 도구로 끝난 턴이면 그 턴의 마지막 글', () => {
   assert.equal(claudeReport(f).text, '중간 설명');
 });
 
+test('Claude: 소켓으로 들어온 메시지(폼 답변·추가 명령)도 턴 경계 — 이전 턴 답변이 섞이지 않음', () => {
+  const f = path.join(dir, 'c3.jsonl');
+  fs.writeFileSync(f, user('첫 요청') + asst([{ type: 'text', text: '이전 답변' }]) +
+    user('Another Claude session sent a message:\n커밋해줘\n\nThis came from another Claude session — not typed by your user.', { isMeta: true, origin: { kind: 'peer' } }) +
+    asst([{ type: 'text', text: '새 답변' }]));
+  const r = claudeReport(f);
+  assert.equal(r.text, '새 답변'); assert.equal(r.prompt, '커밋해줘');
+  fs.writeFileSync(f, user('첫 요청') + asst([{ type: 'text', text: '이전 답변' }]) +
+    user('<task-notification>\n<summary>끝남</summary>', { origin: { kind: 'task-notification' } }) + asst([{ type: 'text', text: '알림 답변' }]));
+  assert.equal(claudeReport(f).text, '알림 답변');
+});
+
 test('Codex: 마지막 요청 뒤의 final_answer (새 형식 user 메시지·환경 문맥 건너뜀)', () => {
   const f = path.join(dir, 'x.jsonl');
   const ri = (payload) => line({ type: 'response_item', timestamp: ts, payload });
