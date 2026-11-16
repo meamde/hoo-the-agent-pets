@@ -38,6 +38,13 @@ test('Claude: 소켓으로 들어온 메시지(폼 답변·추가 명령)도 턴
   assert.equal(claudeReport(f).text, '알림 답변');
 });
 
+test('Claude: 중간에 멈춘 턴 — [Request interrupted by user]는 요청이 아니라 건너뛰고, 멈춘 턴의 글과 원래 요청', () => {
+  const f = path.join(dir, 'c4.jsonl');
+  fs.writeFileSync(f, user('스크립트 고쳐줘') + asst([{ type: 'text', text: '고치는 중이었어요' }]) + user([{ type: 'text', text: '[Request interrupted by user]' }]));
+  const r = claudeReport(f);
+  assert.equal(r.prompt, '스크립트 고쳐줘'); assert.equal(r.text, '고치는 중이었어요');
+});
+
 test('Codex: 마지막 요청 뒤의 final_answer (새 형식 user 메시지·환경 문맥 건너뜀)', () => {
   const f = path.join(dir, 'x.jsonl');
   const ri = (payload) => line({ type: 'response_item', timestamp: ts, payload });
@@ -64,7 +71,7 @@ test('보고 HTML: nonce 맞는 스크립트 하나만(추가 명령 칸), 제�
   const h = renderReportHtml({ title: '<x>', cwd: '~/p', provider: 'claude', prompt: '<s>', text: '<script>alert(1)</script>', tsMs: Date.parse(ts), nonce: 'abc123' });
   assert.match(h, /default-src 'none'/); assert.match(h, /script-src 'nonce-abc123'/);
   assert.equal((h.match(/<script/g) || []).length, 1); assert.match(h, /<script nonce="abc123">/);
-  assert.match(h, /id="cmd"/); assert.match(h, /Claude에게 이어서/);
+  assert.match(h, /id="cmd"/); assert.match(h, /&lt;x&gt;에 이어서 시킬 일/);
   assert.match(h, /&lt;x&gt;/); assert.match(h, /&lt;s&gt;/);
 });
 
@@ -83,4 +90,18 @@ test('JSON 키는 속성 색, 셸은 변수·옵션 색, 코드 안 HTML은 esca
   assert.match(codeBlock('{"name": "hoo", "n": 1}', 'json'), /<span class="hl-pr">&quot;name&quot;<\/span>/);
   const sh = codeBlock('git commit -m "msg" $HOME', 'bash'); assert.match(sh, /hl-op">-m/); assert.match(sh, /hl-va">\$HOME/);
   assert.ok(!/<script>/.test(codeBlock('<script>alert(1)</script>', 'js')));
+});
+
+test('목록 안 코드 블록은 목록 들여쓰기를 걷어 내고 복사 버튼을 단다', () => {
+  const { codeBlock, dedent } = require('../lib/highlight');
+  assert.equal(dedent('   npm i\n     --save\n\n   ls'), 'npm i\n  --save\n\nls');
+  const html = codeBlock('   echo hi\n   ls', 'sh');
+  assert.match(html, /class="code-copy"/);
+  assert.doesNotMatch(html, /<code>\s+/);
+});
+test('CSS 코드 블록의 작은따옴표가 &#39;로 깨지지 않는다', () => {
+  const { codeBlock } = require('../lib/highlight');
+  const h = codeBlock("a::after { content: 'x'; width: 2px; }", 'css');
+  assert.ok(!/&#<span/.test(h), h);
+  assert.match(h, /<span class="hl-nu">2px<\/span>/);
 });

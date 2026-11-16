@@ -56,8 +56,8 @@ app.whenReady().then(async () => {
     // 펫 발 근처(창 안 좌표 137, 150) 중심 → 헤일로 창 600 중심 300
     compose('alert-halo.png', 1100, 340, [[hd, 260 + 137 - 300, 140 + 150 - 300], [hw, 720 + 137 - 300, 140 + 150 - 300], [files[1], 260, 140], [files[3], 720, 140]]);
     // 3) 우클릭 메뉴 (Codex 펫 + menu.html)
-    const items = [{ id: 'focus', mark: '👀', label: '창 앞으로 가져오기' }, { id: 'folder', mark: '📁', label: 'Finder에서 작업 폴더 열기' }, { id: 'form-mode', mark: '📋', label: '폼 모드 켜기/끄기' }, { sep: true }, { id: 'image', mark: '🖼️', label: '이미지 변경…' }, { id: 'flip', mark: '↔️', label: '좌우 반전' }, { id: 'reset', mark: '🐾', label: '기본 모습으로' }];
-    const mn = await openPage('menu.html', { items: JSON.stringify(items) }, 200, 260); const mimg = await mn.shot(); const mf = path.join(TMP, 'menu.png'); fs.writeFileSync(mf, mimg.toPNG()); mn.win.destroy();
+    const items = [{ id: 'report', icon: 'doc', label: '최종 보고 보기' }, { id: 'focus', icon: 'window', label: '창 앞으로 가져오기' }, { id: 'folder', icon: 'folder', label: 'Finder에서 작업 폴더 열기' }, { sep: true }, { id: 'form-mode', icon: 'form', label: '폼 모드 켜기/끄기' }];
+    const mn = await openPage('menu.html', { items: JSON.stringify(items), provider: 'codex' }, 240, 260); const mimg = await mn.shot(); const mf = path.join(TMP, 'menu.png'); fs.writeFileSync(mf, mimg.toPNG()); mn.win.destroy();
     magick([mf, '-trim', '+repage', mf]);
     compose('context-menu.png', 600, 330, [[files[2], 40, 120], [mf, 210, 90]]);
     // 4) 패널 탭들

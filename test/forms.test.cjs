@@ -48,4 +48,17 @@ test('폼 맨 끝 추가 요청 칸: 렌더되고, 적으면 답변 끝에 붙�
  assert.match(withExtra, /■ 추가 요청/);
  assert.match(withExtra, /테스트도 돌려 주세요\n    그리고 README도/);
  assert.ok(!/추가 요청/.test(h.context.formatAnswers(form, { a: '승인' })));
+ // 추가 요청 칸 첨부: 글 없이 파일만 있어도 절을 만들고 경로 목록을 붙인다
+ assert.match(html, /<div class="atts" id="atts" hidden>/);
+ const onlyFiles = h.context.formatAnswers(form, { a: '승인', __extraFiles: ['/x/attachments/2026-11-09/1-a-shot.png'] });
+ assert.match(onlyFiles, /■ 추가 요청[^\n]*\n\n\[첨부 파일 1개[^\]]*\]\n- \/x\/attachments\/2026-11-09\/1-a-shot\.png/);
+});
+test('폼 본문의 http(s) 링크는 <a>로(코드 글꼴로 바뀌지 않음), 마크다운 [글](url)도, javascript:는 글자로', () => {
+ const h = harness();
+ const html = h.context.renderFormHtml({ title: 't', intro: '목업: https://example.com/mock 확인', items: [{ id: 'a', kind: 'question', heading: 'h',
+  detail: '[시안](https://e.com/p?q=1) 그리고 (https://e.com/b). 나쁜 [x](javascript:alert(1))', input: { type: 'radio', options: ['a'] } }] }, { id: 'x' });
+ assert.match(html, /<a href="https:\/\/example\.com\/mock">https:\/\/example\.com\/mock<\/a> 확인/);
+ assert.match(html, /<a href="https:\/\/e\.com\/p\?q=1">시안<\/a>/);
+ assert.match(html, /<a href="https:\/\/e\.com\/b">https:\/\/e\.com\/b<\/a>\)/);
+ assert.ok(!/href="javascript/.test(html));
 });

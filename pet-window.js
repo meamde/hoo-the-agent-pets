@@ -14,57 +14,15 @@ const IDLE_MIN_MS = 60000, IDLE_MAX_MS = 120000; // 산책 간격 1~2분
 const MOVE_MIN_MS = 33; // 걷는 동안 창 이동은 초당 30번까지
 const ID = new URLSearchParams(location.search).get('id');
 let wa = { x: 0, y: 0, width: 1440, height: 900 };
-let settings = { haloOn: true, bgRemove: true };
+let settings = { haloOn: true };
 
 function clampX(ax) { return Math.max(wa.x, Math.min(wa.x + wa.width - SPET_SIZE, ax)); }
 function groundY() { return wa.y + wa.height - SPET_HH; }
-
-// ── 이미지 배경 제거 + 트림 (pet.js processImage 이식) ──
-function processImage(dataUrl) {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const MAX = 512;
-        const scale = Math.min(1, MAX / Math.max(img.width, img.height));
-        const w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
-        const cv = document.createElement('canvas'); cv.width = w; cv.height = h;
-        const cx = cv.getContext('2d', { willReadFrequently: true });
-        cx.drawImage(img, 0, 0, w, h);
-        const im = cx.getImageData(0, 0, w, h), d = im.data;
-        if (settings.bgRemove) {
-          // 네 모서리 색이 배경: 비슷한 색을 flood fill로 투명하게
-          const corners = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].map(([x, y]) => { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]]; });
-          const opaqueCorners = corners.filter(c => c[3] > 200);
-          if (opaqueCorners.length >= 3) {
-            const bg = opaqueCorners[0]; const tol = 42;
-            const near = (i) => Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) < tol * 3;
-            const seen = new Uint8Array(w * h); const stack = [];
-            for (const [x, y] of [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]]) stack.push(y * w + x);
-            while (stack.length) { const p = stack.pop(); if (seen[p]) continue; seen[p] = 1; const i = p * 4; if (!near(i)) continue; d[i + 3] = 0; const x = p % w, y = (p / w) | 0; if (x > 0) stack.push(p - 1); if (x < w - 1) stack.push(p + 1); if (y > 0) stack.push(p - w); if (y < h - 1) stack.push(p + w); }
-          }
-        }
-        // 트림
-        let minX = w, minY = h, maxX = -1, maxY = -1;
-        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 8) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
-        if (maxX < 0) { resolve({ url: dataUrl, cx: 0.5, cy: 1 }); return; }
-        cx.putImageData(im, 0, 0);
-        const tw = maxX - minX + 1, th = maxY - minY + 1;
-        const out = document.createElement('canvas'); out.width = tw; out.height = th;
-        out.getContext('2d').drawImage(cv, minX, minY, tw, th, 0, 0, tw, th);
-        resolve({ url: out.toDataURL('image/png'), cx: 0.5, cy: 1 });
-      } catch { resolve({ url: dataUrl, cx: 0.5, cy: 1 }); }
-    };
-    img.onerror = () => resolve({ url: dataUrl, cx: 0.5, cy: 1 });
-    img.src = dataUrl;
-  });
-}
 
 class SessionPet {
   constructor(meta) {
     Object.assign(this, { id: meta.id, provider: meta.provider, transport: meta.transport, pid: meta.pid, cwd: meta.cwd, tty: meta.tty, name: meta.name, sessionId: meta.sessionId || null });
     this.key = (this.provider === 'codex' ? 'codex:' : '') + (this.cwd || ('pid:' + this.pid));
-    this.flip = localStorage.getItem('spetFlip:' + this.key) === '1';
     this.ax = clampX(wa.x + Math.random() * wa.width); this.ay = groundY(); this.vy = 0;
     this.dir = Math.random() < 0.5 ? 1 : -1;
     this.state = 'idle'; this.stateUntil = performance.now() + 1000 + Math.random() * 2000; this.targetX = null;
@@ -74,39 +32,29 @@ class SessionPet {
 
     const el = document.createElement('div');
     el.className = 'spet interactive anim-idle';
-    el.innerHTML = '<div class="sbubble"></div><div class="swrap"><span class="sbody"><span class="sbounce"><img class="ssprite" hidden><canvas class="ssprite dot"></canvas></span></span></div><div class="session-caption"><div class="slabel"></div></div>';
+    el.innerHTML = '<div class="sbubble"></div><div class="swrap"><span class="sbody"><span class="sbounce"><canvas class="ssprite dot"></canvas></span></span></div><div class="session-caption"><div class="slabel"></div></div>';
     el.dataset.provider = this.provider; el.dataset.desktop = String(this.isDesktop());
     const badge = document.createElement('span'); badge.className = 'desktop-badge'; badge.innerHTML = '<span class="monitor-screen"></span>';
     const close = document.createElement('button'); close.type = 'button'; close.className = 'desktop-close'; close.textContent = '×'; close.title = '펫 숨기기 (작업은 계속됩니다)';
     close.addEventListener('mousedown', e => e.stopPropagation()); close.addEventListener('click', e => { e.stopPropagation(); window.pet.petAction(ID, 'hide-desktop'); });
     el.append(badge, close);
-    this.el = el; this.spriteEl = el.querySelector('img.ssprite'); this.dotEl = el.querySelector('canvas.ssprite');
+    this.el = el; this.dotEl = el.querySelector('canvas.ssprite');
     this.bodyEl = el.querySelector('.sbody'); this.bubbleEl = el.querySelector('.sbubble'); this.labelEl = el.querySelector('.slabel');
     const icon = document.createElement('img'); icon.className = 'provider-icon'; icon.src = this.provider === 'codex' ? 'assets/codex.png' : 'assets/claude.png';
     this.nameEl = document.createElement('span'); this.nameEl.className = 'session-name'; this.nameEl.textContent = this.name;
     this.labelEl.append(this.nameEl); el.querySelector('.session-caption').prepend(icon);
     document.body.appendChild(el);
-    this.bindPointer(); this.loadImage(); this.render();
+    this.bindPointer(); this.useDot(); this.render();
   }
   isDesktop() { return this.provider === 'codex' && this.transport === 'desktop'; }
-  async loadImage() {
-    try { const saved = await window.pet.getSessionImage(this.key); if (saved) await this.setSprite(saved); else this.useDot(); } catch { this.useDot(); }
-  }
+  // 모습 = 도트 아기 부엉이(커스텀 이미지 기능은 2026-11 사용자 요청으로 제거)
   useDot() {
-    this.spriteEl.hidden = true; this.dotEl.hidden = false; this.el.classList.add('is-dot');
+    this.el.classList.add('is-dot');
     if (!this.dot) this.dot = new DotSprites.DotSprite(this.dotEl, 'chick', this.provider === 'codex' ? 'codex' : 'claude', 3);
     this.dot.setTraits(this.name); // 세션 이름으로 정해지는 액세서리(같은 이름 = 같은 모습)
     this.dot.setState(this.state); this.cx = 0.5; this.cy = 1; this.render();
   }
-  async setSprite(dataUrl) {
-    this.el.classList.remove('is-dot');
-    const r = await processImage(dataUrl);
-    if (this.dot) { this.dot.destroy(); this.dot = null; }
-    this.dotEl.hidden = true; this.spriteEl.hidden = false;
-    this.cx = r.cx ?? 0.5; this.cy = r.cy ?? 1; this.spriteEl.src = r.url; this.render();
-  }
   flash(text, ms = 2200) { this.showBubble(text); setTimeout(() => this.restoreBubble(), ms); }
-  async assignImage() { let url; try { url = await window.pet.pickSessionImage(this.key); } catch { return; } if (url) { this.setSprite(url); this.flash('새 모습이에요! ✨', 2000); } }
   async focusWindow() {
     let r;
     try { r = this.provider === 'codex' && this.transport !== 'cli' ? await window.pet.focusAgentSession({ provider: this.provider, sessionId: this.sessionId }) : await window.pet.focusSession(this.pid, this.tty, this.cwd); }
@@ -118,9 +66,9 @@ class SessionPet {
     else this.flash('앞으로 못 가져왔어요 😿');
   }
   // 최종 보고(마지막 턴의 답변)를 문서형 창으로
-  async openReport() {
+  async openReport(quiet) {
     let r; try { r = await window.pet.openReport({ provider: this.provider, sessionId: this.sessionId, cwd: this.cwd, name: this.name }); } catch { r = { ok: false }; }
-    if (!r || !r.ok) this.flash(r && r.error === 'empty' ? '아직 보고할 내용이 없어요 🤔' : '보고를 찾지 못했어요 😿', 1800);
+    if ((!r || !r.ok) && !quiet) this.flash(r && r.error === 'empty' ? '아직 보고할 내용이 없어요 🤔' : '보고를 찾지 못했어요 😿', 1800);
   }
   async openFolder() {
     if (!this.cwd) { this.flash('작업 폴더를 몰라요 🤔', 1800); return; }
@@ -128,24 +76,23 @@ class SessionPet {
     this.flash(r && r.ok ? '📁 폴더 열었어요' : '폴더를 못 열었어요 😿', 1600);
   }
   menuItems() {
-    const items = [{ id: 'report', mark: '📝', label: '최종 보고 보기' }, { id: 'focus', mark: '👀', label: '창 앞으로 가져오기' }, { id: 'folder', mark: '📁', label: 'Finder에서 작업 폴더 열기' }];
-    if (this.provider === 'codex') items.push({ id: 'form-mode', mark: '📋', label: '폼 모드 켜기/끄기' });
-    if (this.isDesktop()) items.push({ id: 'hide-desktop', mark: '×', label: '펫 숨기기 (작업 유지)' });
-    items.push({ sep: true }, { id: 'image', mark: '🖼️', label: '이미지 변경…' }, { id: 'flip', mark: this.flip ? '✓' : '↔️', label: '좌우 반전' }, { id: 'reset', mark: '🐾', label: '기본 모습으로' });
+    // icon = menu.html의 선 아이콘 이름(앱의 다른 창과 같은 모양)
+    const items = [{ id: 'report', icon: 'doc', label: '최종 보고 보기' }, { id: 'focus', icon: 'window', label: '창 앞으로 가져오기' }, { id: 'folder', icon: 'folder', label: 'Finder에서 작업 폴더 열기' }];
+    if (this.provider === 'codex' || this.isDesktop()) items.push({ sep: true });
+    if (this.provider === 'codex') items.push({ id: 'form-mode', icon: 'form', label: '폼 모드 켜기/끄기' });
+    if (this.isDesktop()) items.push({ id: 'hide-desktop', icon: 'eye-off', label: '펫 숨기기 (작업 유지)' });
+    if (this.cwd) items.push({ sep: true }, { id: 'move-folder', icon: 'folder-move', label: '폴더로 옮기기…' }); // 세션 창 목록의 프로젝트 폴더
     return items;
   }
+  openMenu(x, y) { this._menuAt = { x, y }; window.pet.petMenu(ID, this.menuItems(), x, y); }
   async menuAction(action) {
     if (action === 'report') this.openReport();
     else if (action === 'focus') this.focusWindow();
     else if (action === 'folder') this.openFolder();
     else if (action === 'form-mode') { const r = await window.pet.codexFormMode(this.sessionId); this.flash(!r.ok ? ('오류: ' + r.error) : r.on ? '📋 폼 모드 ON (다음 메시지부터)' : '폼 모드 OFF', 2500); }
     else if (action === 'hide-desktop') window.pet.petAction(ID, 'hide-desktop');
-    else if (action === 'image') this.assignImage();
-    else if (action === 'flip') this.toggleFlip();
-    else if (action === 'reset') this.resetImage();
+    else if (action === 'move-folder' && this._menuAt) window.pet.folderMenu(ID, this._menuAt.x, this._menuAt.y); // 메뉴를 연 자리에 폴더 목록
   }
-  toggleFlip() { this.flip = !this.flip; localStorage.setItem('spetFlip:' + this.key, this.flip ? '1' : '0'); this.render(); this.flash(this.flip ? '↔️ 좌우 반전!' : '↔️ 원래대로', 1500); }
-  async resetImage() { try { await window.pet.deleteSessionImage(this.key); } catch {} this.useDot(); this.flash('기본 모습으로 🐾', 1500); }
 
   bindPointer() {
     const el = this.el;
@@ -167,13 +114,8 @@ class SessionPet {
       if (this._moved) { this.ax = clampX(this.ax); this.vy = 0; if (this.ay < groundY()) this.enter('fall', 0); else { this.ay = groundY(); this.landRestore(); } this.render(); }
       else this.onClick();
     });
-    el.addEventListener('dblclick', () => this.focusWindow());
-    el.addEventListener('contextmenu', (e) => { e.preventDefault(); window.pet.petMenu(ID, this.menuItems(), e.screenX, e.screenY); });
-    el.addEventListener('dragover', (e) => e.preventDefault());
-    el.addEventListener('drop', (e) => {
-      e.preventDefault(); const file = e.dataTransfer.files[0]; if (!file || !file.type.startsWith('image/')) return;
-      const reader = new FileReader(); reader.onload = async () => { await window.pet.saveSessionImage(this.key, reader.result); this.setSprite(reader.result); }; reader.readAsDataURL(file);
-    });
+    el.addEventListener('dblclick', () => { clearTimeout(this._clickTimer); this.focusWindow(); });
+    el.addEventListener('contextmenu', (e) => { e.preventDefault(); this.openMenu(e.screenX, e.screenY); });
     document.addEventListener('keydown', (e) => { if (e.key === 'Escape') { document.body.classList.remove('pet-editing'); wakeLoop(); } });
   }
 
@@ -230,12 +172,17 @@ class SessionPet {
   onClick() {
     if (this.state === 'bye') return;
     if (this.pendingForm) { window.pet.openForm(this.pendingForm.id); return; }
-    if (this.working) return;
-    // 완료 알림 클릭 = 확인 처리 + (폼 모드 세션이면) 최종 보고 창. 폼 모드 끈 세션은 예전처럼 확인만 (설정 '폼 모드' 연동)
-    if (this.sticky === 'done') window.pet.formModeOn({ provider: this.provider, sessionId: this.sessionId, cwd: this.cwd }).then(on => { if (on) this.openReport(); }).catch(() => {});
-    if (this.sticky) this.goIdle();
+    // 보고 창은 폼 모드 세션만(설정 '폼 모드' 연동). 폼 모드 끈 세션은 예전처럼 알림 확인만
+    const report = (quiet) => window.pet.formModeOn({ provider: this.provider, sessionId: this.sessionId, cwd: this.cwd }).then(on => { if (on) this.openReport(quiet); }).catch(() => {});
+    // 완료 알림 클릭 = 확인 처리 + 최종 보고 창
+    if (this.sticky === 'done') { report(false); this.goIdle(); return; }
+    if (this.sticky) { this.goIdle(); return; }
+    // 그 밖의 한 번 클릭(쉬는 중·작업 중, 2026-10 사용자 요청) = 보고할 답변이 있으면 세션 창. 없으면 조용히 넘어간다.
+    // 더블클릭(터미널 창 앞으로)과 겹치지 않게 잠깐 기다렸다가 연다
+    clearTimeout(this._clickTimer);
+    this._clickTimer = setTimeout(() => report(true), 280);
   }
-  farewell() { this._dragging = false; this.sticky = null; this.working = false; this.clearAlert(); this.enter('bye', 0); this.showBubble('👋 안녕~'); this.render(); }
+  farewell() { clearTimeout(this._clickTimer); this._dragging = false; this.sticky = null; this.working = false; this.clearAlert(); this.enter('bye', 0); this.showBubble('👋 안녕~'); this.render(); }
 
   update(dt, now) {
     if (this.isDesktop() && document.body.classList.contains('pet-editing') && !['drag', 'fall', 'bye'].includes(this.state)) { this.render(); return; }
@@ -258,8 +205,8 @@ class SessionPet {
     this.ay = groundY(); this.render();
   }
   render(force) {
-    const facing = (this.dir === 1) !== this.flip ? 1 : -1;
-    this.spriteEl.style.transform = `scaleX(${facing})`; this.dotEl.style.transform = `scaleX(${facing})`;
+    const facing = this.dir === 1 ? 1 : -1;
+    this.dotEl.style.transform = `scaleX(${facing})`;
     const ox = facing === -1 ? (1 - this.cx) : this.cx;
     this.bodyEl.style.transformOrigin = (ox * 100).toFixed(2) + '% ' + (this.cy * 100).toFixed(2) + '%';
     // 창 이동 (변했을 때만)
@@ -289,10 +236,12 @@ window.pet.onPetEvent((ev) => {
     if (ev.action === 'open') { if (spet.pendingForm || spet.sticky) spet.onClick(); else spet.openReport(); }
     else if (ev.action === 'report') { spet.openReport(); if (spet.sticky === 'done') spet.goIdle(); }
     else if (ev.action === 'focus') { spet.focusWindow(); if (spet.sticky === 'wait') spet.goIdle(); }
+    else if (ev.action === 'ack') { if (spet.sticky === 'done') spet.goIdle(); } // 세션 창에서 보고를 봄
+    else if (ev.action === 'menu' && Number.isFinite(ev.x) && Number.isFinite(ev.y)) spet.openMenu(ev.x, ev.y); // 세션 창 목록 우클릭
     return;
   }
   if (ev.type === 'workarea') { wa = ev.wa; spet.ax = clampX(spet.ax); if (!spet.inAir()) spet.ay = groundY(); spet.render(); }
-  else if (ev.type === 'meta') { Object.assign(spet, ev.meta); spet.setName(ev.meta.name); spet.el.dataset.desktop = String(spet.isDesktop()); }
+  else if (ev.type === 'meta') { const { name, ...rest } = ev.meta; Object.assign(spet, rest); spet.setName(name); spet.el.dataset.desktop = String(spet.isDesktop()); } // 이름은 setName이 바꾼다(먼저 덮으면 이름표가 안 바뀜)
   else if (ev.type === 'working') spet.setWorking(ev.task, ev.taskKind);
   else if (ev.type === 'done') spet.setDone();
   else if (ev.type === 'waiting') spet.setWaiting();
@@ -307,7 +256,7 @@ window.pet.onPetEvent((ev) => {
 // 마우스 통과: 펫(.interactive) 위에서만 마우스를 받는다 — 투명한 나머지 영역은 아래 앱으로 통과
 let ignoring = true;
 document.addEventListener('mousemove', (e) => {
-  if (pet && spet._dragging) return;
+  if (spet && spet._dragging) return; // init 전엔 spet이 null
   const el = document.elementFromPoint(e.clientX, e.clientY);
   const should = !(el && el.closest('.interactive'));
   if (should !== ignoring) { ignoring = should; window.pet.setIgnoreMouse(should); }

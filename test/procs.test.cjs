@@ -61,7 +61,32 @@ test('세션이 아닌 하위 명령(claude agents 등)은 제외, 프롬프트 
 test('등록 파일에 올라온 bg-spare 예비 프로세스는 세션에서 빠진다', () => {
   const { mergeRegistry } = context;
   const all = new Map([[32155, { ppid: 1, cpu: 0, cpusec: 0, etime: '0:10', tty: null, command: 'claude bg-spare --bg-spare /tmp/cc-daemon-501/x/spare/y.claim.sock' }], [4101, { ppid: 1, cpu: 0, cpusec: 0, etime: '1:00', tty: 'ttys001', command: 'claude' }]]);
-  const reg = new Map([[32155, { pid: 32155, sessionId: 'spare1', cwd: '/Users/me', name: 'spare1', kind: 'bg', jobId: 'spare1' }], [4101, { pid: 4101, sessionId: 'real', cwd: '/Users/me/proj', name: 'proj-1', kind: 'interactive' }]]);
+  const reg = new Map([[32155, { pid: 32155, sessionId: 'spare1', cwd: '/Users/me', name: 'spare1', kind: 'bg', jobId: 'spare1', spare: true }], [4101, { pid: 4101, sessionId: 'real', cwd: '/Users/me/proj', name: 'proj-1', kind: 'interactive' }]]);
   const out = mergeRegistry([{ pid: 4101, cwd: '/Users/me/proj' }], all, reg);
   assert.deepEqual(out.map(p => p.pid), [4101]);
+});
+
+test('실측 재현: 파킹한 세션의 잡이 bg-spare 프로세스에서 돌면 그 잡이 펫(껍데기는 빠짐)', () => {
+  const { mergeRegistry } = context;
+  const all = new Map([[91552, { ppid: 1, cpu: 0, cpusec: 0, etime: '0:35', tty: null, command: 'claude bg-spare --bg-spare /tmp/cc-daemon-501/x/spare/y.claim.sock' }], [53610, { ppid: 1, cpu: 0, cpusec: 0, etime: '9:00', tty: 'ttys002', command: 'claude --continue' }]]);
+  const reg = new Map([[53610, { pid: 53610, sessionId: 'old', cwd: '/Users/me/myproj', name: 'myproj-b8', kind: 'interactive', parkedJobId: 'job1' }], [91552, { pid: 91552, sessionId: 'job1-full', cwd: '/Users/me/myproj', name: '포트 구성', kind: 'bg', jobId: 'job1' }]]);
+  const out = mergeRegistry([{ pid: 53610, cwd: '/Users/me/myproj' }], all, reg);
+  assert.deepEqual(out.map(p => p.pid), [91552]);
+  assert.equal(out[0].cwd, '/Users/me/myproj');
+});
+
+test('파킹 없이 시작한 bg 잡이 예비 프로세스에서 돌아도 세션(spare 표시가 없으면)', () => {
+  const { mergeRegistry } = context;
+  const all = new Map([[777, { ppid: 1, cpu: 0, cpusec: 0, etime: '0:20', tty: null, command: 'claude bg-spare --bg-spare /tmp/cc-daemon-501/x/spare/z.claim.sock' }]]);
+  const reg = new Map([[777, { pid: 777, sessionId: 'bgjob', cwd: '/Users/me/myproj', name: 'task', kind: 'bg', jobId: 'bgjob1' }]]);
+  assert.deepEqual(mergeRegistry([], all, reg).map(p => p.pid), [777]);
+});
+test('파킹 전 sessionId는 잡 sessionId로 이어진다(폼·배달)', () => {
+  const { mergeRegistry } = context;
+  const resolveSid = vm.runInContext('resolveSid', context);
+  const all = new Map([[1, { ppid: 0, cpu: 0, cpusec: 0, etime: '9:00', tty: 'ttys1', command: 'claude' }], [2, { ppid: 0, cpu: 0, cpusec: 0, etime: '0:10', tty: null, command: 'claude bg-spare --bg-spare /tmp/cc-daemon-501/x/spare/a.claim.sock' }]]);
+  const reg = new Map([[1, { pid: 1, sessionId: 'old-sid', cwd: '/p', kind: 'interactive', parkedJobId: 'j1' }], [2, { pid: 2, sessionId: 'new-sid', cwd: '/p', kind: 'bg', jobId: 'j1' }]]);
+  mergeRegistry([{ pid: 1, cwd: '/p' }], all, reg);
+  assert.equal(resolveSid('old-sid'), 'new-sid');
+  assert.equal(resolveSid('other'), 'other');
 });

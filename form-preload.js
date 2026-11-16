@@ -5,7 +5,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 contextBridge.exposeInMainWorld('sessionForm', {
   // { cwd, id, answers } 를 보내 세션을 헤드리스로 이어간다
   submit: (payload) => ipcRenderer.invoke('submit-form', payload),
-  cancel: () => ipcRenderer.invoke('close-form'),
+  cancel: (opts) => ipcRenderer.invoke('close-form', opts || {}), // opts = { auto, id }: 보낸 뒤 스스로 부른 것
+  attach: (f) => ipcRenderer.invoke('attach-save', f), // 추가 요청 칸 첨부(⌘V·끌어다 놓기)
   onOutput: (fn) => ipcRenderer.on('form-output', (_e, d) => fn(d)),
   onDone: (fn) => ipcRenderer.on('form-done', (_e, d) => fn(d)),
 });

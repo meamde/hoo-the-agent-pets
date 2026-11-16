@@ -223,7 +223,7 @@
   .spet .sbounce { display: inline-block; line-height: 0; transform-origin: 50% 100%; }
   .spet .ssprite {
     display: block;
-    max-width: 72px; max-height: 72px;  /* 절대값: 부모(.sbody)가 이미지 크기로 정확히 맞춰지도록 (커스텀 이미지) */
+    max-width: 72px; max-height: 72px;
     transform-origin: 50% 50%;          /* 좌우반전(scaleX)은 가로중앙 기준 */
     filter: drop-shadow(0 2px 4px rgba(0,0,0,.35));
     pointer-events: none;
@@ -319,7 +319,7 @@
   .spet.anim-wait .sbody { animation: sp-wait .9s ease-in-out infinite; }   /* 입력 필요: 갸웃갸웃 */
   .spet.anim-drag .sbody { animation: sp-drag .8s ease-in-out infinite; }
   /* 최적화(2026-10): 도트 캐릭터는 그림 자체가 움직이므로, 오래 이어지는 작업 중·입력 필요 상태에선 CSS 흔들기를 끈다
-     (흔들기 + 그림 갱신 + 그림자 필터가 겹쳐 펫마다 계속 다시 합성됐다). 커스텀 이미지는 움직임이 없어서 그대로 둔다 */
+     (흔들기 + 그림 갱신 + 그림자 필터가 겹쳐 펫마다 계속 다시 합성됐다) */
   .spet.is-dot.anim-work .sbody, .spet.is-dot.anim-work .sbounce, .spet.is-dot.anim-wait .sbody { animation: none; }
   /* idle/done/fall은 .sbody 회전 없음(가만히 있을 땐 좌우로 안 흔들린다) */
   @keyframes sp-walkrot { 0%,100% { transform: rotate(-5deg); } 50% { transform: rotate(5deg); } }

@@ -24,7 +24,10 @@ app.whenReady().then(async () => {
     const s3 = await p.js(`({ done: document.querySelector('.spet').classList.contains('anim-done'), bubble: document.querySelector('.sbubble').textContent, cleared: window.smoke.sent().some(s => s[0] === 'alert' && s[2] === null) })`);
     if (!s3.done || !/완료/.test(s3.bubble) || !s3.cleared) throw Error('done failed ' + JSON.stringify(s3));
     const s4 = await p.js(`(() => { const sp = document.querySelector('.spet'); sp.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, screenX: 10, screenY: 10 })); const m = window.smoke.sent().filter(s => s[0] === 'menu').pop(); return { items: m ? m[2].map(i => i.id).filter(Boolean) : [] }; })()`);
-    if (!s4.items.includes('form-mode') || !s4.items.includes('hide-desktop') || !s4.items.includes('flip')) throw Error('menu failed ' + JSON.stringify(s4));
+    if (!s4.items.includes('form-mode') || !s4.items.includes('hide-desktop') || s4.items.includes('flip')) throw Error('menu failed ' + JSON.stringify(s4));
+    // 세션 창 목록 우클릭 → 메인이 펫 창에 action 'menu'(화면 좌표)를 보내면 펫이 자기 메뉴를 그 자리에 연다
+    const sNav = await p.js(`(() => { const n = window.smoke.sent().length; window.smoke.fire({ type: 'action', action: 'menu', x: 500, y: 300 }); const m = window.smoke.sent().slice(n).find(s => s[0] === 'menu'); return { items: m ? m[2].map(i => i.id).filter(Boolean) : [] }; })()`);
+    if (!sNav.items.includes('report') || !sNav.items.includes('focus')) throw Error('nav menu failed ' + JSON.stringify(sNav));
     await p.js(`window.smoke.fire({ type: 'farewell' })`); await sleep(50);
     const s5 = await p.js(`document.querySelector('.sbubble').textContent`); if (!/안녕/.test(s5)) throw Error('farewell failed ' + s5);
     if (p.errors.length) throw Error('pet console errors: ' + p.errors.join(' | '));
@@ -68,7 +71,7 @@ app.whenReady().then(async () => {
     const pn2 = await pn.js(`({ gauges: document.querySelectorAll('.ugauge').length, caption: document.getElementById('usage-caption').textContent })`);
     if (pn2.gauges < 1 || !/Codex/.test(pn2.caption)) throw Error('panel usage failed ' + JSON.stringify(pn2));
     if (pn.errors.length) throw Error('panel console errors: ' + pn.errors.join(' | '));
-    console.log('UI_PASS', JSON.stringify({ upd: true, s1, s2, s3, s4, m1, pn1, pn2 }));
+    console.log('UI_PASS', JSON.stringify({ upd: true, s1, s2, s3, s4, sNav, m1, pn1, pn2 }));
     app.exit(0);
   } catch (e) { console.error('UI_FAIL', e.message); app.exit(1); }
 });

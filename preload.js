@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld('pet', {
   petMove: (id, x, y, haloCenter) => ipcRenderer.send('pet-move', id, x, y, haloCenter || null),
   petAlert: (id, info) => ipcRenderer.send('pet-alert', id, info),
   petMenu: (id, items, sx, sy) => ipcRenderer.send('pet-menu', id, items, sx, sy),
+  folderMenu: (id, sx, sy) => ipcRenderer.send('pet-folder-menu', id, sx, sy), // '폴더로 옮기기…' → 폴더 목록 메뉴
   petAction: (id, action) => ipcRenderer.send('pet-action', id, action),
   mainPetResize: (w, h) => ipcRenderer.send('main-pet-resize', w, h),
   togglePanel: () => ipcRenderer.send('toggle-panel'),
@@ -22,16 +23,7 @@ contextBridge.exposeInMainWorld('pet', {
   quit: () => ipcRenderer.send('quit-app'),
   getHome: () => ipcRenderer.invoke('get-home'),
 
-  pickImage: () => ipcRenderer.invoke('pick-image'),
-  saveImage: (dataUrl) => ipcRenderer.invoke('save-image', dataUrl),
-  getSavedImage: () => ipcRenderer.invoke('get-saved-image'),
-  deleteSavedImage: () => ipcRenderer.invoke('delete-saved-image'),
-  onImageChanged: (fn) => ipcRenderer.on('image-changed', (_e, url) => fn(url)),
 
-  pickSessionImage: (key) => ipcRenderer.invoke('pick-session-image', key),
-  saveSessionImage: (key, dataUrl) => ipcRenderer.invoke('save-session-image', { key, dataUrl }),
-  getSessionImage: (key) => ipcRenderer.invoke('get-session-image', key),
-  deleteSessionImage: (key) => ipcRenderer.invoke('delete-session-image', key),
 
   getUsage: (force, provider) => ipcRenderer.invoke('get-usage', force, provider),
 

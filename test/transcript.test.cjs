@@ -38,3 +38,14 @@ test('도구 실행 중(assistant tool_use)은 midturn', () => {
   fs.writeFileSync(f, asst(5, 'tool_use') + line({ type: 'user', timestamp: iso(3), message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } }));
   assert.deepEqual([parseTranscriptTail(f).state, parseTranscriptTail(f).reason], ['midturn', 'assistant-tool_use']);
 });
+
+test('마지막 메시지 뒤에 64KB 넘는 부기 항목이 붙어도 판독한다', () => {
+  const f = path.join(home, 'big.jsonl');
+  fs.writeFileSync(f, userText(700, '해줘') + asst(650, 'end_turn') + line({ type: 'attachment', attachment: { type: 'skill_listing', text: 'x'.repeat(200000) } }));
+  assert.equal(parseTranscriptTail(f).state, 'ended');
+});
+test('컨텍스트 압축 요약 항목은 사람 프롬프트가 아니다', () => {
+  const f = path.join(home, 'compact.jsonl');
+  fs.writeFileSync(f, userText(700, '해줘') + asst(650, 'end_turn') + line({ type: 'user', isCompactSummary: true, isVisibleInTranscriptOnly: true, timestamp: iso(600), message: { role: 'user', content: 'This session is being continued from a previous conversation…' } }));
+  assert.equal(parseTranscriptTail(f).state, 'ended');
+});

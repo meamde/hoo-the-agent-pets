@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<title>Hoo — 세션</title>
+<style>
+  /* 세션 창 바탕(A 정돈형, 2026-10 사용자 선택): 왼쪽 세션 목록(272px) + 오른쪽 위 머리줄(64px). 나머지 자리는 폼·보고 화면(별도 뷰)이 덮는다
+     — lib/sessionwin.js NAV_W/TAB_H와 맞출 것. macOS 다크/라이트를 따른다 */
+  :root { color-scheme: light dark; --bg:#ffffff; --side:#f7f6f4; --sunk:#ecebe8; --seg:#f0eeeb; --segon:#ffffff; --ink:#1d1b19; --muted:#7b756e; --line:#ebe8e4; --line2:#e0dcd6; --on:#efe6e0; --hover:#efedea; --accent:#b4532a;
+    --c-claude:#d9774b; --c-claude-bg:#f3d9c9; --c-codex:#7c86ec; --c-codex-bg:#e1e3fb;
+    --s-form:#e08a1e; --s-done:#2f9e5b; --s-work:#22a55b; --t-form:#8a5a2b; --t-done:#2b7a49; --badge-bg:#fbe6d3; --badge-ink:#8a4b00; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#1c1b1a; --side:#232220; --sunk:#2e2c2a; --seg:#2e2c2a; --segon:#45423e; --ink:#ecebe8; --muted:#a19b93; --line:#33312e; --line2:#423f3b; --on:#34302c; --hover:#2b2927; --accent:#f0a37c;
+    --c-claude:#e08a5c; --c-claude-bg:#4a3328; --c-codex:#8b95f3; --c-codex-bg:#2f3157;
+    --s-form:#f0a030; --s-done:#4cc07a; --s-work:#4cd685; --t-form:#e9b980; --t-done:#8fd8a8; --badge-bg:#4a3420; --badge-ink:#f3c48a; } }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); font: 14px/1.4 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; overflow: hidden; -webkit-font-smoothing: antialiased; }
+  button { font: inherit; color: inherit; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #side { position: fixed; left: 0; top: 0; bottom: 0; width: 272px; background: var(--side); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+  .search { margin: 14px 14px 8px; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 11px; border-radius: 9px; background: var(--sunk); color: var(--muted); }
+  .search input { flex: 1; min-width: 0; border: 0; background: none; font: inherit; color: var(--ink); outline: none; }
+  .search input::placeholder { color: var(--muted); }
+  #list { flex: 1; overflow: auto; padding: 0 8px 14px; }
+  .grp { padding: 12px 10px 5px; font-size: 11px; font-weight: 600; letter-spacing: .04em; color: var(--muted); }
+  .row { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 8px 10px; margin: 1px 0; border: 0; border-radius: 10px; background: none; text-align: left; cursor: pointer; }
+  .row:hover { background: var(--hover); }
+  .row.on { background: var(--on); }
+  /* 펫 정면 모습(2026-10 사용자 요청: 동그라미 대신). 도트 아기 부엉이 24×30을 1.5배 = 36×45 — 레티나에서 정확히 3px씩이라 선명.
+     위 4행은 물음표·노트북 비트 같은 상태 표시 자리라 자르지 않는다. 커스텀 이미지 펫은 그 이미지를 같은 칸에 */
+  .av { position: relative; width: 36px; height: 45px; flex-shrink: 0; }
+  .av .face { display: block; width: 36px; height: 45px; }
+  .av img { display: block; width: 36px; height: 45px; object-fit: contain; object-position: 50% 100%; }
+  .av img.dot { object-fit: fill; image-rendering: pixelated; }
+  .av canvas.dot { display: block; image-rendering: pixelated; }
+  /* 작업 중: 상태 점에서 고리가 퍼진다 */
+  .st-work .av b::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; border: 2px solid var(--s-work); animation: ping 1.6s ease-out infinite; }
+  @keyframes ping { 0% { transform: scale(.5); opacity: .9; } 100% { transform: scale(1.7); opacity: 0; } }
+  @media (prefers-reduced-motion: reduce) { .st-work .av b::after { animation: none; display: none; } }
+  .av b { position: absolute; left: -3px; bottom: 1px; width: 10px; height: 10px; border-radius: 50%; border: 2px solid var(--side); }
+  .row:hover .av b { border-color: var(--hover); } .row.on .av b { border-color: var(--on); }
+  .st-form b { background: var(--s-form); } .st-done b { background: var(--s-done); } .st-work b { background: var(--s-work); } .st-idle b { display: none; }
+  .tx { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+  .nm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .sub { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .st-form .sub { color: var(--t-form); } .st-done .sub { color: var(--t-done); }
+  .tm { font-size: 11.5px; color: var(--muted); flex-shrink: 0; align-self: flex-start; padding-top: 2px; }
+  .empty { padding: 20px 12px; color: var(--muted); font-size: 13px; }
+  /* 프로젝트 폴더(2026-11 사용자 요청): 머리 = 접기·이름·세션 수·확인할 세션 배지, 끌어서 순서 바꾸기, 세션 줄을 머리에 놓으면 옮기기 */
+  .nmrow { display: flex; align-items: center; gap: 6px; min-width: 0; } .nmrow .nm { min-width: 0; }
+  .chip { flex: 0 3 auto; min-width: 0; max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10.5px; font-weight: 500; color: var(--muted); background: var(--sunk); border-radius: 5px; padding: 1px 6px; }
+  .sub.held { color: var(--accent); }
+  .row.none { opacity: .6; }
+  .fold-box { margin-top: 8px; }
+  .fh { border-radius: 8px; position: relative; }
+  .fh.dragging { opacity: .4; }
+  .fh.drop-in { background: var(--on); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .fh.drop-before::before, .fh.drop-after::after { content: ''; position: absolute; left: 6px; right: 6px; height: 2px; border-radius: 2px; background: var(--accent); }
+  .fh.drop-before::before { top: -2px; } .fh.drop-after::after { bottom: -2px; }
+  .fbtn { display: flex; align-items: center; gap: 6px; width: 100%; height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: none; font-size: 12.5px; font-weight: 600; color: var(--ink); opacity: .85; cursor: pointer; text-align: left; }
+  .fbtn:hover { background: var(--hover); }
+  .fbtn > svg { flex: none; color: var(--muted); }
+  .fbtn > svg:first-child { transition: transform .15s; } .fbtn[aria-expanded="true"] > svg:first-child { transform: rotate(90deg); }
+  .fnm { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .fct { font-weight: 400; color: var(--muted); }
+  .fbadge { margin-left: 2px; padding: 0 6px; border-radius: 999px; background: var(--badge-bg); color: var(--badge-ink); font-size: 11px; font-weight: 700; }
+  .fname { flex: 1; min-width: 0; height: 26px; border: 1.5px solid var(--accent); border-radius: 6px; padding: 0 7px; font: inherit; font-size: 12.5px; font-weight: 600; background: var(--bg); color: var(--ink); outline: none; }
+  .fempty { padding: 6px 12px 8px 34px; font-size: 12px; color: var(--muted); }
+  .fnew { display: flex; align-items: center; gap: 6px; height: 34px; margin-top: 12px; padding: 0 8px; color: var(--muted); }
+  .fadd { display: flex; align-items: center; gap: 8px; width: 100%; height: 34px; margin-top: 12px; padding: 0 10px; border: 1px dashed var(--line2); border-radius: 9px; background: none; font-size: 12.5px; color: var(--muted); cursor: pointer; }
+  .fadd:hover { color: var(--ink); background: var(--hover); }
+  .fmenu { position: fixed; z-index: 10; min-width: 168px; padding: 5px; border: 1px solid var(--line2); border-radius: 12px; background: var(--bg); box-shadow: 0 6px 18px rgba(0,0,0,.14), 0 1px 3px rgba(0,0,0,.08); }
+  .fmi { display: flex; align-items: center; gap: 9px; width: 100%; height: 32px; padding: 0 12px 0 9px; border: 0; border-radius: 8px; background: none; font-size: 13px; color: var(--ink); cursor: pointer; text-align: left; }
+  .fmi svg { color: var(--muted); flex: none; } .fmi:hover, .fmi:focus-visible { background: var(--hover); outline: none; } .fmi:hover svg { color: var(--accent); }
+  .fmi.danger, .fmi.danger svg { color: #c43d2f; }
+  .fsep { height: 1px; background: var(--line); margin: 5px 8px; }
+  #top { position: fixed; left: 272px; right: 0; top: 0; height: 64px; display: flex; align-items: center; gap: 12px; padding: 0 20px 0 28px; border-bottom: 1px solid var(--line); background: var(--bg); }
+  .who { flex: 1; min-width: 0; }
+  .who .t { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .who .m { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .seg { display: flex; padding: 3px; border-radius: 9px; background: var(--seg); max-width: 55%; overflow-x: auto; flex-shrink: 1; }
+  .seg button { height: 30px; padding: 0 13px; border: 0; border-radius: 7px; background: none; font-size: 13px; color: var(--muted); cursor: pointer; white-space: nowrap; max-width: 240px; overflow: hidden; text-overflow: ellipsis; }
+  .seg button[aria-selected="true"] { background: var(--segon); color: var(--ink); font-weight: 600; box-shadow: 0 1px 2px rgba(0,0,0,.08); }
+  .seg .n { margin-left: 5px; padding: 0 6px; border-radius: 999px; background: var(--badge-bg); color: var(--badge-ink); font-size: 11px; font-weight: 600; }
+  .ib { width: 36px; height: 36px; flex-shrink: 0; border: 1px solid var(--line2); border-radius: 9px; background: var(--bg); color: var(--muted); display: flex; align-items: center; justify-content: center; cursor: pointer; }
+  .ib:hover { color: var(--ink); }
+  .ib[hidden] { display: none; }
+  .ib.on { border-color: var(--accent); color: var(--accent); background: var(--badge-bg); }
+  /* 책갈피 목록 단추(분할 버튼 끝) */
+  .seg .bmk { display: flex; align-items: center; gap: 5px; padding: 0 10px; color: var(--accent); font-weight: 600; flex: none; }
+  .seg .bmk svg:first-child { fill: currentColor; }
+  .memomark { display: inline-flex; color: var(--muted); flex: none; }
+  /* 세션 메모 칸(오른쪽, lib/sessionwin.js MEMO_W와 같게) */
+  #memo { position: fixed; right: 0; top: 64px; bottom: 0; width: 330px; display: flex; flex-direction: column; gap: 10px; padding: 16px; border-left: 1px solid var(--line); background: var(--side); overflow: auto; }
+  #memo[hidden] { display: none; }
+  #memo .mh { display: flex; align-items: center; gap: 8px; }
+  #memo .mh b { flex: 1; font-size: 14px; }
+  #memo .mh small { font-size: 11.5px; color: var(--muted); }
+  #memo .mx { width: 28px; height: 28px; border: 0; border-radius: 7px; background: none; color: var(--muted); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  #memo .mx:hover { background: var(--hover); color: var(--ink); }
+  #memowhere { font-size: 11.5px; color: var(--muted); margin-top: -6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #memotext { flex: none; height: 200px; resize: vertical; min-height: 90px; border: 1px solid var(--line2); border-radius: 10px; padding: 10px 12px; font: 13px/1.55 -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", sans-serif; background: var(--bg); color: var(--ink); outline: none; }
+  #memotext:focus { border-color: var(--accent); }
+  #memoqh { font-size: 11px; font-weight: 600; color: var(--muted); padding-top: 4px; }
+  #memoqh[hidden] { display: none; }
+  #memoquick { display: flex; flex-direction: column; gap: 6px; }
+  .qrow { display: flex; align-items: center; gap: 4px; height: 34px; padding: 0 5px 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
+  .qv { flex: 1; min-width: 0; font: 12px ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qb { width: 26px; height: 26px; flex: none; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; display: flex; align-items: center; justify-content: center; }
+  .qb:hover { background: var(--hover); color: var(--ink); }
+  .qb.done { color: var(--s-done); }
+  #memo .hint { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+</style>
+</head>
+<body>
+<nav id="side" aria-label="세션 목록">
+  <label class="search"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg><input id="q" type="search" placeholder="세션 찾기" aria-label="세션 찾기"></label>
+  <div id="list"><div class="empty">불러오는 중…</div></div>
+</nav>
+<div id="top">
+  <div class="who"><div class="t" id="who-t"></div><div class="m" id="who-m"></div></div>
+  <div class="seg" id="seg" role="tablist" aria-label="보기"></div>
+  <button class="ib" id="memobtn" type="button" aria-label="세션 메모" title="세션 메모" aria-pressed="false" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v12l-4 4H5z"/><path d="M15 20v-4h4M9 9h6M9 13h4"/></svg></button>
+  <button class="ib" id="focus" type="button" aria-label="터미널 창 앞으로" title="터미널 창 앞으로" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 7l5 5-5 5"/><path d="M12 17h7"/></svg></button>
+</div>
+<aside id="memo" aria-label="세션 메모" hidden>
+  <div class="mh"><b>세션 메모</b><small id="memostate"></small><button class="mx" id="memoclose" type="button" aria-label="메모 닫기" title="닫기"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div id="memowhere"></div>
+  <label for="memotext" style="position:absolute;width:1px;height:1px;overflow:hidden">메모 내용</label>
+  <textarea id="memotext" spellcheck="false" placeholder="실행할 주소·명령 등을 적어 두세요&#10;예) 실행: npm run dev&#10;https://localhost:5173"></textarea>
+  <div id="memoqh">빠른 복사</div>
+  <div id="memoquick"></div>
+  <div class="hint">같은 작업 폴더의 세션이면 모두 이 메모를 봐요. 주소·`백틱` 안 글·'실행:'·'$ ' 뒤 명령은 위에 복사 단추가 생겨요.</div>
+</aside>
+<script src="sprites.js"></script>
+<script src="session-nav.js"></script>
+</body>
+</html>

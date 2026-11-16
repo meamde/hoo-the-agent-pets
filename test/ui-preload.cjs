@@ -9,14 +9,14 @@ let usageOverride = null;
 contextBridge.exposeInMainWorld('smoke', { fire: (ev) => { if (handler) handler(ev); }, sent: () => sent.slice(), setRows: (v) => { rows = v; }, setUsage: (v) => { usageOverride = v; } });
 contextBridge.exposeInMainWorld('pet', {
   setIgnoreMouse: noop, petReady: (id) => sent.push(['ready', id]), petMove: (id, x, y, h) => sent.push(['move', id, x, y, h]), petAlert: (id, info) => sent.push(['alert', id, info]),
-  petMenu: (id, items) => sent.push(['menu', id, items]), petAction: (id, a) => sent.push(['action', id, a]), mainPetResize: (w, h) => sent.push(['resize', w, h]),
+  petMenu: (id, items) => sent.push(['menu', id, items]), folderMenu: (id, x, y) => sent.push(['folder-menu', id, x, y]), petAction: (id, a) => sent.push(['action', id, a]), mainPetResize: (w, h) => sent.push(['resize', w, h]),
   togglePanel: () => sent.push(['toggle-panel']), installUpdate: async () => { sent.push(['install-update']); return { ok: true }; }, hidePanel: noop, panelEvent: (ev) => sent.push(['panel-event', ev]), panelDialog: noop, settingsChanged: (k) => sent.push(['settings', k]),
   listSessionsView: async () => rows, setDesktopHidden: async () => true, menuPick: noop, menuSize: noop, onPetEvent: (fn) => { handler = fn; },
-  quit: noop, getHome: async () => '/tmp', getSavedImage: async () => null, deleteSavedImage: async () => true, getSessionImage: async () => null, onImageChanged: noop, onRunOutput: noop, onRunDone: noop,
+  quit: noop, getHome: async () => '/tmp', onRunOutput: noop, onRunDone: noop,
   listSessions: async () => rows, listInjectableTtys: async () => [], listForms: async () => [],
   getUsage: async (force, provider) => usageOverride ? usageOverride : provider === 'codex'
     ? { session: { pct: 34, minutes: 300, resets: '오후 6시 15분에 초기화' }, weekAll: { pct: 61, minutes: 10080, resets: '9월 17일 (수) 오전 9시에 초기화' }, windows: [{ name: 'Codex · 5시간', pct: 34, resets: '오후 6시 15분에 초기화', minutes: 300 }, { name: 'Codex · 주간', pct: 61, resets: '9월 17일 (수) 오전 9시에 초기화', minutes: 10080 }] }
     : { session: { pct: 42, resets: '오후 5시에 초기화' }, weekAll: { pct: 27, resets: '9월 18일 (목) 오전 3시에 초기화' }, weeks: [{ model: 'all models', pct: 27, resets: '9월 18일 (목) 오전 3시에 초기화' }, { model: 'Fable', pct: 18, resets: '9월 18일 (목) 오전 3시에 초기화' }], spans: [{ span: '24h', requests: 132, sessions: 6 }, { span: '7d', requests: 911, sessions: 38 }] },
-  focusAgentSession: async () => ({ ok: true }), focusSession: async () => ({ ok: true }), openFolder: async () => ({ ok: true }), saveSessionImage: async () => {}, deleteSessionImage: async () => {}, codexFormMode: async () => ({ ok: true, on: true }), pickImage: async () => null, pickSessionImage: async () => null, saveImage: async () => {}, openForm: async () => ({ ok: true }), openReport: async () => ({ ok: true }), formModeOn: async () => true,
+  focusAgentSession: async () => ({ ok: true }), focusSession: async () => ({ ok: true }), openFolder: async () => ({ ok: true }), codexFormMode: async () => ({ ok: true, on: true }), openForm: async () => ({ ok: true }), openReport: async () => ({ ok: true }), formModeOn: async () => true,
   interruptSession: async () => ({ ok: true }), sendToSession: async () => ({ ok: true }), runClaude: async () => ({ ok: true }), runCodex: async () => ({ ok: true }), stopRun: async () => ({ ok: true }), chatClaude: async () => ({ ok: true, text: '' }), chatCodex: async () => ({ ok: true, text: '' }),
 });

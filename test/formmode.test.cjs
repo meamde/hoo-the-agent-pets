@@ -59,3 +59,17 @@ test('앱 쪽 formModeOn(완료 펫 클릭 → 보고 창 여부)은 훅과 같�
     fs.writeFileSync(path.join(cfm, 'abc-1.off'), ''); assert.equal(formModeOn({ provider: 'codex', sessionId: 'abc-1' }), false);
   } finally { process.env.HOME = prev; }
 });
+test('상태 훅: Esc로 멈춘 도구 실패는 working으로 안 되돌리고, Agent 도구·이상한 입력도 기록한다', () => {
+  const e = setup();
+  const run = (state, payload) => execFileSync('python3', [e.hook, state], { env: { ...process.env, HOME: e.home }, input: JSON.stringify({ session_id: 'sid-2', cwd: e.proj, ...payload }) });
+  const st = () => JSON.parse(fs.readFileSync(path.join(e.home, '.claude', 'session-pets-status', 'sid-2.json'), 'utf8'));
+  run('idle', { hook_event_name: 'Stop' });
+  run('working', { hook_event_name: 'PostToolUseFailure', tool_name: 'Bash', is_interrupt: true });
+  assert.equal(st().state, 'idle');
+  run('working', { hook_event_name: 'PreToolUse', tool_name: 'Agent', tool_input: { description: '코드 조사' } });
+  assert.equal(st().task, '코드 조사 (에이전트)');
+  run('working', { hook_event_name: 'PreToolUse', tool_name: 'TodoWrite', tool_input: { todos: null } });
+  assert.equal(st().state, 'working');
+  run('working', { hook_event_name: 'PreToolUse', tool_name: 'Read', tool_input: 'oops' });
+  assert.equal(st().task, '파일 읽는 중');
+});

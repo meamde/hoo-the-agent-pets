@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, dialog, Tray, Menu, nativeImage, systemPreferences, shell } = require('electron');
+const { app, BrowserWindow, WebContentsView, ipcMain, screen, dialog, Tray, Menu, nativeImage, systemPreferences, shell } = require('electron');
 const { spawn, execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -8,7 +8,9 @@ const { CodexProvider } = require('./lib/codex');
 const codexHooks = require('./lib/codex-hooks');
 const { createUpdater } = require('./lib/updater');
 const report = require('./lib/report');
-const { codeBlock, HL_CSS } = require('./lib/highlight');
+const attach = require('./lib/attach');
+const { codeBlock, HL_CSS, COPY_JS } = require('./lib/highlight');
+const { ATTACH_CSS, ATTACH_JS } = require('./lib/attach');
 let updater = null;
 const codex = new CodexProvider();
 
@@ -33,8 +35,6 @@ try { const { crashReporter } = require('electron'); if (crashReporter && crashR
 // ⚠️ process-per-site 스위치 금지: 투명 창이 무작위로 흰 배경이 된다. 렌더러 공유는 lib/petwins.js의 window.open 창 풀로 한다
 const runs = new Map(); // id -> child process (claude -p sessions we spawned)
 
-const IMAGE_PATH = () => path.join(app.getPath('userData'), 'pet-image.png');
-
 // 펫 창 관리자(lib/petwins.js): 세션 감지 루프 + 펫마다 독립 창 + 메인펫·패널·헤일로·딤·메뉴 창.
 // (이전엔 화면 전체를 덮는 투명 창 하나에 모두 그렸다 — 스크린샷 창 선택·다른 앱 클릭을 막아 폐기)
 let petMgr = null;
@@ -49,6 +49,8 @@ function createPetManager() {
     watchDirs: [path.join(os.homedir(), '.claude', 'sessions'), path.join(os.homedir(), '.codex', 'session-pets-status')],
     lightWatchDirs: [STATUS_DIR()], // 훅 상태 파일: 도구를 쓸 때마다 바뀜 → 상태만 다시 읽는 가벼운 갱신
     formsDir: formsDir(),
+    folderMenuItems, // 펫 우클릭 '폴더로 옮기기…'
+    moveFolder: (cwd, key) => sessWin().moveCwd(cwd, key),
   } });
   petMgr.start();
   win = petMgr.mainWin; // 다이얼로그 부모 등 기존 참조용
@@ -78,7 +80,6 @@ function refreshTrayMenu() {
   const installed = hooksInstalled();
   tray.setContextMenu(Menu.buildFromTemplate([
     { label: '펫 보이기/숨기기', click: () => petMgr && petMgr.toggleVisible() },
-    { label: '펫 이미지 변경…', click: () => pickImage() },
     { type: 'separator' },
     installed
       ? { label: '상태 훅: 설치됨 ✓', enabled: false }
@@ -97,86 +98,6 @@ function refreshTrayMenu() {
   ]));
 }
 
-// ── 펫 이미지 ────────────────────────────────────────────────
-
-async function pickImage() {
-  const r = await dialog.showOpenDialog({
-    title: '펫 이미지 선택',
-    filters: [{ name: '이미지', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }],
-    properties: ['openFile'],
-  });
-  if (r.canceled || !r.filePaths[0]) return null;
-  const data = fs.readFileSync(r.filePaths[0]);
-  fs.writeFileSync(IMAGE_PATH(), data);
-  const url = 'data:image/png;base64,' + data.toString('base64');
-  if (petMgr && petMgr.mainWin) petMgr.mainWin.webContents.send('image-changed', url);
-  return url;
-}
-
-ipcMain.handle('pick-image', () => pickImage());
-
-ipcMain.handle('save-image', (_e, dataUrl) => {
-  const b64 = dataUrl.replace(/^data:image\/\w+;base64,/, '');
-  fs.writeFileSync(IMAGE_PATH(), Buffer.from(b64, 'base64'));
-  return true;
-});
-
-// 메인펫 커스텀 이미지 삭제 → 기본 캐릭터(도트 어미새)로 복귀
-ipcMain.handle('delete-saved-image', () => {
-  try { fs.unlinkSync(IMAGE_PATH()); } catch {}
-  return true;
-});
-
-ipcMain.handle('get-saved-image', () => {
-  try {
-    const data = fs.readFileSync(IMAGE_PATH());
-    return 'data:image/png;base64,' + data.toString('base64');
-  } catch {
-    return null;
-  }
-});
-
-// ── 세션 펫 개별 이미지 (cwd 경로를 키로 저장) ────────────────
-
-function sessImgPath(key) {
-  const dir = path.join(app.getPath('userData'), 'session-images');
-  fs.mkdirSync(dir, { recursive: true });
-  const hash = crypto.createHash('sha1').update(String(key)).digest('hex');
-  return path.join(dir, hash + '.png');
-}
-
-ipcMain.handle('pick-session-image', async (_e, key) => {
-  const r = await dialog.showOpenDialog({
-    title: '세션 펫 이미지 선택',
-    filters: [{ name: '이미지', extensions: ['png', 'jpg', 'jpeg', 'gif', 'webp'] }],
-    properties: ['openFile'],
-  });
-  if (r.canceled || !r.filePaths[0]) return null;
-  const data = fs.readFileSync(r.filePaths[0]);
-  fs.writeFileSync(sessImgPath(key), data);
-  return 'data:image/png;base64,' + data.toString('base64');
-});
-
-ipcMain.handle('save-session-image', (_e, { key, dataUrl }) => {
-  const b64 = dataUrl.replace(/^data:image\/\w+;base64,/, '');
-  fs.writeFileSync(sessImgPath(key), Buffer.from(b64, 'base64'));
-  return true;
-});
-
-ipcMain.handle('get-session-image', (_e, key) => {
-  try {
-    const data = fs.readFileSync(sessImgPath(key));
-    return 'data:image/png;base64,' + data.toString('base64');
-  } catch {
-    return null;
-  }
-});
-
-ipcMain.handle('delete-session-image', (_e, key) => {
-  try { fs.unlinkSync(sessImgPath(key)); } catch {}
-  return true;
-});
-
 // ── Claude Code 상태 훅 (가장 정확한 세션 상태 감지) ──────────
 // 세션 생명주기 훅이 세션별 상태 파일을 기록하게 하고, 펫이 그걸 읽는다.
 // (agent-deck의 hook fast-path와 동일한 원리 — 추론이 아니라 CLI가 직접 알려줌)
@@ -194,6 +115,8 @@ const HOOK_EVENTS = {
   PreToolUse: 'working',   // 도구 호출마다 현재 작업 내용(task)도 함께 기록
   PostToolUse: 'working',  // 권한 승인/질문 답변 후 waiting→working 복귀 (승인 자체는 훅이 없어 도구 종료 시점에 복귀)
   Stop: 'idle',
+  StopFailure: 'idle',         // API 오류·사용량 한도로 턴이 끝남(Stop과 별개 이벤트) — 없으면 working에 남는다
+  PostToolUseFailure: 'working', // 승인한 도구가 실패하면 PostToolUse가 안 온다 → waiting에 남던 것 복귀
   Notification: 'waiting',
   SessionStart: 'idle',
   SessionEnd: 'ended',
@@ -246,11 +169,13 @@ def task_label():
         return short(pr) if pr else None
     name = data.get("tool_name") or ""
     ti = data.get("tool_input") or {}
+    if not isinstance(ti, dict):
+        ti = {}
     if not name:
         return None
     if name == "TodoWrite":  # 할 일 목록의 '진행 중' 항목이 가장 좋은 요약
-        for t in ti.get("todos", []):
-            if t.get("status") == "in_progress":
+        for t in ti.get("todos") or []:
+            if isinstance(t, dict) and t.get("status") == "in_progress":
                 return short(t.get("activeForm") or t.get("content") or "")
         return None
     if name == "Bash":
@@ -265,9 +190,9 @@ def task_label():
         return "코드 검색 중"
     if name in ("WebSearch", "WebFetch"):
         return "웹 조사 중"
-    if name == "Task":
+    if name in ("Task", "Agent"):  # 에이전트 도구(새 이름 Agent)
         de = ti.get("description")
-        return short(de + " (에이전트)") if de else "에이전트 실행 중"
+        return short(str(de) + " (에이전트)") if de else "에이전트 실행 중"
     if name == "TaskCreate":  # 할 일 등록: 작업 제목이 곧 요약
         return short(ti.get("activeForm") or ti.get("subject") or "작업 계획 중")
     if name in ("TaskUpdate", "TaskList", "TaskGet", "ToolSearch") or name.startswith("mcp__"):
@@ -296,6 +221,10 @@ else:
     # 실제 새 세션(startup/resume)일 때만 기록한다.
     if ev == "SessionStart" and data.get("source") not in (None, "startup", "resume"):
         sys.exit(0)
+    # 도구 실행 중 Esc로 멈추면 PostToolUseFailure가 is_interrupt로 온다 — 멈춘 것이니 working으로 되돌리지 않는다
+    # (안 그러면 이 훅이 멈춤 기록보다 늦게 찍혀 '작업 중'에 고착될 수 있다)
+    if ev == "PostToolUseFailure" and data.get("is_interrupt"):
+        sys.exit(0)
 
     ntype = ""
     if state == "waiting":
@@ -305,7 +234,7 @@ else:
         ntype = str(data.get("notification_type") or "")
         msg = str(data.get("message") or "")
         if ntype:
-            real = ntype in ("permission_prompt", "elicitation_dialog")
+            real = ntype in ("permission_prompt", "elicitation_dialog", "elicitation_url_dialog", "worker_permission_prompt")
         else:
             real = bool(re.search(r"permission|needs your|approv|question|allow", msg, re.I)) and not re.search(r"waiting for your input", msg, re.I)
         if not real:
@@ -472,7 +401,7 @@ function installHooks() {
   s.permissions.allow = Array.isArray(s.permissions.allow) ? s.permissions.allow : [];
   const formsRule = `Edit(/${formsDir()}/**)`; // formsDir()가 /로 시작 → 결과는 //Users/... (이중 슬래시)
   s.permissions.allow = s.permissions.allow.filter(r => !(typeof r === 'string' && r.includes('claude-session-pets-forms')));
-  s.permissions.allow.push(formsRule);
+  s.permissions.allow.push(formsRule, `Read(/${formsDir()}/**)`); // 첨부 파일(attachments/)을 세션이 묻지 않고 읽게
   // 원자적 교체: 임시 파일에 쓰고 rename (쓰다 중단돼도 원본이 안 깨짐)
   const tmp = SETTINGS_PATH() + '.session-pets-tmp';
   fs.writeFileSync(tmp, JSON.stringify(s, null, 2));
@@ -630,17 +559,23 @@ function projectDir(cwd) {
 // ⚠️ ageSec은 파일 mtime이 아니라 이 tsMs로 재야 한다. Claude Code는 세션이 놀고 있어도
 // artifact-autoreact-ledger·artifact-comment-monitor·file-history-snapshot 같은 부기 항목을 계속 덧붙여
 // mtime을 갱신하므로, mtime을 활동으로 읽으면 유휴 세션이 "작업 중→완료"를 반복한다(실측 버그).
+// 끝 64KB에 메시지가 없으면(마지막 메시지 뒤에 100KB 넘는 부기 항목이 붙는 경우 — 실측) 1MB까지 넓혀 다시 읽는다
 function parseTranscriptTail(filePath) {
-  let tail;
+  let r = parseTranscriptWindow(filePath, 65536);
+  if (r.state === 'unknown' && !r.small) r = parseTranscriptWindow(filePath, 1024 * 1024);
+  return { state: r.state, reason: r.reason, tsMs: r.tsMs };
+}
+function parseTranscriptWindow(filePath, win) {
+  let tail, small = false;
   try {
     const fd = fs.openSync(filePath, 'r');
     const size = fs.fstatSync(fd).size;
-    const len = Math.min(size, 65536);
+    const len = Math.min(size, win); small = size <= win;
     const buf = Buffer.alloc(len);
     fs.readSync(fd, buf, 0, len, size - len);
     fs.closeSync(fd);
     tail = buf.toString('utf8');
-  } catch { return { state: 'unknown', reason: null, tsMs: null }; }
+  } catch { return { state: 'unknown', reason: null, tsMs: null, small: true }; }
 
   const lines = tail.split('\n').filter(l => l.trim());
   for (let i = lines.length - 1; i >= 0; i--) {
@@ -654,14 +589,19 @@ function parseTranscriptTail(filePath) {
       return msg.stop_reason === 'tool_use' ? { state: 'midturn', reason: 'assistant-tool_use', tsMs } : { state: 'ended', reason: 'assistant-end', tsMs };
     }
     if (role === 'user') {
+      // 컨텍스트 압축 요약('This session is being continued…')은 사람 프롬프트가 아니다 — 건너뛴다(실측: 요약으로 끝난 기록이 '작업 중'으로 읽힘)
+      if (o.isCompactSummary || o.isVisibleInTranscriptOnly) continue;
       // 사용자 프롬프트 제출 후 응답 대기. content는 문자열(순수 텍스트) 또는
       // 배열(text/tool_result 블록 혼합)일 수 있다. 문자열 또는 text 블록이면 프롬프트.
       const c = msg.content;
+      // 사용자가 중간에 멈춤(Esc) — Claude Code는 Stop 훅 없이 이 한 줄만 남긴다(2026-10 실측: 펫이 '작업 중'에 고착)
+      const txt = typeof c === 'string' ? c : (Array.isArray(c) ? (c.find(b => b && b.type === 'text') || {}).text || '' : '');
+      if (/^\s*\[Request interrupted by user/.test(txt)) return { state: 'ended', reason: 'interrupted', tsMs };
       if (typeof c === 'string' || (Array.isArray(c) && c.some(b => b && b.type === 'text'))) return { state: 'midturn', reason: 'user-prompt', tsMs };
       // tool_result(role=user) / attachment 등은 건너뛰고 계속 위로
     }
   }
-  return { state: 'unknown', reason: null, tsMs: null };
+  return { state: 'unknown', reason: null, tsMs: null, small };
 }
 function parseTranscriptFile(filePath) { return parseTranscriptTail(filePath).state; }
 // 응답 없이 이만큼 지난 user 프롬프트 = 실행되지 않은(대기열에만 남은) 입력. 살아있는 작업으로 보지 않는다.
@@ -696,7 +636,7 @@ function listSessionsForCwd(cwd, want = Infinity, ids = []) {
     // 활동 시각 = 마지막 '메시지' 항목의 timestamp (없으면 mtime 폴백). 부기 항목 추가는 활동이 아니다.
     const ageSec = t.tsMs ? Math.max(0, (now - t.tsMs) / 1000) : (now - r.mtimeMs) / 1000;
     const stalePrompt = t.reason === 'user-prompt' && ageSec > STALE_PROMPT_SEC;
-    return { sessionId: r.sessionId, state: stalePrompt ? 'ended' : t.state, reason: t.reason, ageSec, stalePrompt };
+    return { sessionId: r.sessionId, state: stalePrompt ? 'ended' : t.state, reason: t.reason, ageSec, stalePrompt, interruptedAt: t.reason === 'interrupted' ? (t.tsMs || r.mtimeMs) : 0 };
   });
 }
 
@@ -715,7 +655,7 @@ function readSessionRegistry() {
       const j = JSON.parse(fs.readFileSync(path.join(HOOK_DIR(), 'sessions', f), 'utf8'));
       const pid = Number(j.pid || f.replace(/\.json$/, ''));
       if (!pid) continue;
-      map.set(pid, { pid, sessionId: j.sessionId || null, cwd: j.cwd || null, name: j.name || null, kind: j.kind || null, status: j.status || null, parkedJobId: j.parkedJobId || null, jobId: j.jobId || null, socketPath: j.messagingSocketPath || null });
+      map.set(pid, { pid, sessionId: j.sessionId || null, cwd: j.cwd || null, name: j.name || null, kind: j.kind || null, status: j.status || null, statusAt: j.statusUpdatedAt || 0, parkedJobId: j.parkedJobId || null, jobId: j.jobId || null, spare: j.spare === true, socketPath: j.messagingSocketPath || null });
     } catch {}
   }
   return map;
@@ -724,13 +664,28 @@ function readSessionRegistry() {
 //  · 등록된 pid가 살아있고 procs에 없으면 추가(실행 파일 이름이 뭐든 세션이다)
 //  · parkedJobId가 있는 껍데기는 그 잡(jobId 일치)이 살아있으면 제거(한 세션에 펫 하나)
 //  · 등록 항목이 있는 proc는 sessionId/cwd/name을 등록값으로 고정(reg)
+const sidAlias = new Map(); // 파킹 전 sessionId → 잡의 sessionId (mergeRegistry가 갱신)
+const resolveSid = (sid) => (sid && sidAlias.get(sid)) || sid;
 function mergeRegistry(procs, allProcs, registry) {
   const aliveJobs = new Set();
   for (const [pid, r] of registry) if (r.jobId && allProcs.has(pid)) aliveJobs.add(r.jobId);
+  // 파킹한 세션이 가리키는 잡(2026-10 실측): 데몬은 미리 띄워 둔 예비 프로세스(bg-spare)에 잡을 맡겨, 명령은 bg-spare 그대로인데 진짜 세션이다
+  const parkedJobs = new Set();
+  for (const [pid, r] of registry) if (r.parkedJobId && allProcs.has(pid)) parkedJobs.add(r.parkedJobId);
+  // 파킹하면 잡이 새 sessionId로 이어진다(옛 기록 끝에 continued-in) → 옛 id로 만든 폼·배달이 잡을 찾게 옛 id → 잡 id를 기억
+  const jobSid = new Map();
+  for (const [pid, r] of registry) if (r.jobId && r.sessionId && allProcs.has(pid)) jobSid.set(r.jobId, r.sessionId);
+  // 셸(터미널 탭)을 닫아도 잡이 살아 있으면 별칭은 남긴다 — 잡이 끝나면 지운다
+  const liveJobSids = new Set(jobSid.values());
+  for (const [from, to] of sidAlias) if (!liveJobSids.has(to)) sidAlias.delete(from);
+  for (const [pid, r] of registry) if (r.parkedJobId && r.sessionId && allProcs.has(pid) && jobSid.has(r.parkedJobId) && jobSid.get(r.parkedJobId) !== r.sessionId) sidAlias.set(r.sessionId, jobSid.get(r.parkedJobId));
   for (const [pid, r] of registry) {
     if (!allProcs.has(pid)) continue;
-    // 등록 파일로 들어와도 데몬 도우미·예비 프로세스(bg-spare 등)는 세션이 아니다 (실측: bg-spare가 등록돼 "5852b0f1" 펫이 뜸)
-    if (isInternalClaudeHelper(allProcs.get(pid).command || '', r.cwd)) { const i = procs.findIndex(p => p.pid === pid); if (i >= 0) procs.splice(i, 1); continue; }
+    // 등록 파일로 들어와도 데몬 도우미·예비 프로세스(bg-spare 등)는 세션이 아니다 (실측: bg-spare가 등록돼 "5852b0f1" 펫이 뜸) — 파킹한 세션이 맡긴 잡은 예외
+    // 맡은 잡이 있는 예비 프로세스 = 진짜 세션. 등록 파일의 spare:true는 아직 잡을 안 맡은 예비(맡으면 지워진다 — Claude Code 코드 확인)
+    //  · 파킹 없이 시작한 bg 잡(claude --bg, 에이전트 화면의 새 세션)도 예비 프로세스에서 돌 수 있다
+    const claimed = !!r.jobId && (parkedJobs.has(r.jobId) || (r.kind === 'bg' && !r.spare));
+    if (!claimed && isInternalClaudeHelper(allProcs.get(pid).command || '', r.cwd)) { const i = procs.findIndex(p => p.pid === pid); if (i >= 0) procs.splice(i, 1); continue; }
     if (r.parkedJobId && aliveJobs.has(r.parkedJobId)) { const i = procs.findIndex(p => p.pid === pid); if (i >= 0) procs.splice(i, 1); continue; }
     let p = procs.find(x => x.pid === pid);
     if (!p) { const a = allProcs.get(pid); p = { pid, ppid: a.ppid, cpu: a.cpu, cpusec: a.cpusec, etime: a.etime, tty: a.tty, command: a.command, cwd: null, chat: chatPids.has(pid) }; procs.push(p); }
@@ -834,7 +789,9 @@ function annotateProcs(procs) {
     group.sort((a, b) => a.pid - b.pid);
     // 이 폴더의 프로세스 수만큼(+등록 파일로 아는 세션)만 판독
     const sessions = listSessionsForCwd(cwd, group.length, group.map(p => p.reg && p.reg.sessionId).filter(Boolean));
-    const hookRows = hooksByCwd.get(cwd) || [];
+    // cwd 폴백 훅은 이 폴더의 다른 세션 것(등록 파일·트랜스크립트로 주인이 정해진 것)을 빼고 쓴다 — 오래 쉬어 훅 파일이 청소된 세션이 옆 세션의 working 훅을 받던 문제
+    const ownSids = new Set(); for (const p of group) if (p.reg && p.reg.sessionId) ownSids.add(p.reg.sessionId);
+    const hookRows = (hooksByCwd.get(cwd) || []).filter(h => !ownSids.has(h.sessionId));
     // 등록 파일로 sessionId를 아는 proc은 그 세션 행을 정확히 집고, 나머지만 위치(pid순↔mtime순) 휴리스틱으로 배정
     const taken = new Set();
     const assigned = new Map();
@@ -842,24 +799,30 @@ function annotateProcs(procs) {
     const pool = sessions.filter(r => !taken.has(r));
     let k = 0;
     for (const p of group) if (!assigned.has(p)) assigned.set(p, pool[k++] || null);
-    group.forEach((p, i) => {
+    for (const s of assigned.values()) if (s && s.sessionId) ownSids.add(s.sessionId);
+    const freeHooks = hookRows.filter(h => !ownSids.has(h.sessionId));
+    let fb = 0;
+    group.forEach((p) => {
       const s = assigned.get(p) || null;
       p.tstate = s ? s.state : 'unknown';
       p.tage = s ? s.ageSec : Infinity;
+      p.interruptedAt = (s && s.interruptedAt) || 0; // 중간에 멈춘 시각(훅보다 나중이면 쉬는 중)
       p.tstale = !!(s && s.stalePrompt); // 응답 없이 오래된 user 프롬프트(실행 안 된 대기열 입력) — 훅이 working이어도 유휴로 본다
       // 1순위: 트랜스크립트로 찾은 session_id의 훅. 2순위(트랜스크립트 실패 시): cwd로 직접 매칭한 훅.
       let hs = s ? readHookStatus(s.sessionId) : null;
-      if (!hs && hookRows[i]) {
-        const hr = hookRows[i];
+      // 등록 파일로 sessionId를 아는 세션은 cwd 폴백을 쓰지 않는다(자기 훅이 없으면 없는 것 — 다음 단계: 등록 파일 status)
+      const hr = (p.reg && p.reg.sessionId) || hs ? null : freeHooks[fb++];
+      if (!hs && hr) {
         hs = { state: hr.state, ageSec: hr.ageSec, task: hr.task, taskKind: hr.taskKind };
       }
       // 펫이 "자기 세션"을 식별하도록 session_id를 실어준다(폼을 세션 단위로 매칭하기 위함)
-      p.sessionId = (s && s.sessionId) || (hookRows[i] && hookRows[i].sessionId) || null;
+      p.sessionId = (s && s.sessionId) || (hr && hr.sessionId) || null;
       // 크로스세션 세션 이름(myproj-e4 등) — 같은 폴더 다중 세션 구분용 펫 라벨. ~/.claude/sessions/<pid>.json에 있음.
       p.sessionName = (p.reg && p.reg.name) || readSessionName(p.pid);
       p.kind = p.reg ? p.reg.kind : null; // 'interactive' | 'bg'(파킹된 백그라운드 잡)
       p.hookState = hs ? hs.state : null;
       p.hookAge = hs ? hs.ageSec : Infinity;
+      p.hookTs = hs && isFinite(hs.ageSec) ? Date.now() - hs.ageSec * 1000 : 0;
       p.hookTask = hs ? hs.task : null;
       p.hookTaskKind = hs ? hs.taskKind : null;
     });
@@ -987,18 +950,21 @@ function readPeerToken(pid) {
     return JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8')).peerToken || null;
   } catch { return null; }
 }
+// 자식 프로세스 시간 상한(넘으면 끊어 close가 오게 — 화면이 '전송 중'에 멈추지 않게)
+function killAfter(child, ms) { const t = setTimeout(() => { try { child.kill('SIGTERM'); } catch {} }, ms); if (t.unref) t.unref(); child.on('close', () => clearTimeout(t)); }
 // 성공 시 resolve(true). 소켓/토큰 없거나 실패면 resolve(false) → 호출측이 relay로 폴백.
 function injectToSocket(pid, sessionId, text) {
   return new Promise((resolve) => {
     const sockpath = path.join('/tmp/cc-socks', pid + '.sock');
     if (!fs.existsSync(sockpath)) return resolve(false);
     const token = readPeerToken(pid);
+    if (!token) return resolve(false); // 토큰 없이 보내면 받는 쪽이 버린다 — 그런데도 성공으로 처리해 답이 조용히 사라졌다
     let done = false;
     const finish = (ok) => { if (!done) { done = true; try { sock.destroy(); } catch {} resolve(ok); } };
     const sock = net.createConnection(sockpath);
     sock.setTimeout(4000);
     sock.on('connect', () => {
-      if (token) sock.write(JSON.stringify({ type: 'auth', token }) + '\n');
+      sock.write(JSON.stringify({ type: 'auth', token }) + '\n');
       const msg = { msgV: 1, type: 'user', message: { role: 'user', content: text }, priority: 'next' };
       if (sessionId) msg.session_id = sessionId;
       sock.write(JSON.stringify(msg) + '\n');
@@ -1015,9 +981,10 @@ async function injectBySessionId(sessionId, text) {
   if (!sessionId) return false;
   let procs = [];
   try { procs = await computeProcs(); } catch { return false; }
-  const p = procs.find(x => x.sessionId === sessionId);
+  const sid = resolveSid(sessionId); // 파킹 전 폼이면 잡으로
+  const p = procs.find(x => x.reg && x.reg.sessionId === sid) || procs.find(x => x.sessionId === sid);
   if (!p) return false;
-  return injectToSocket(String(p.pid), sessionId, text);
+  return injectToSocket(String(p.pid), sid, text);
 }
 
 // ── 실행 중인 세션에 명령 주입 (tty가 열린 터미널 탭을 찾아 타이핑) ──
@@ -1134,7 +1101,10 @@ ipcMain.handle('send-to-tty', async (_e, { tty, text }) => {
 
 ipcMain.handle('kill-proc', async (_e, pid, force) => {
   try {
-    process.kill(pid, force ? 'SIGKILL' : 'SIGTERM');
+    // 화면이 넘긴 pid를 그대로 믿지 않는다 — 지금 보이는 세션 프로세스만 끌 수 있다
+    const procs = await computeProcs().catch(() => []);
+    if (!procs.some(p => p.pid === Number(pid))) return { ok: false, error: 'notsession' };
+    process.kill(Number(pid), force ? 'SIGKILL' : 'SIGTERM');
     return { ok: true };
   } catch (err) {
     return { ok: false, error: String(err.message || err) };
@@ -1299,7 +1269,7 @@ ipcMain.handle('focus-session', async (_e, { pid, tty, cwd }) => {
 // 세션 작업 폴더를 Finder에서 연다
 ipcMain.handle('open-folder', (_e, cwd) => {
   try {
-    if (!cwd || !fs.existsSync(cwd)) return { ok: false, error: 'nofolder' };
+    if (!cwd || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) return { ok: false, error: 'nofolder' }; // 폴더만(.app·.command를 '열면' 실행된다)
     execFile('open', [cwd], () => {});
     return { ok: true };
   } catch (err) { return { ok: false, error: String(err.message || err) }; }
@@ -1355,6 +1325,8 @@ ipcMain.handle('run-claude', (e, { id, prompt, cwd }) => {
 //    ② permission allow 규칙 Write(경로/**)의 glob이 '공백 있는 경로'(예: Application Support)에서 매칭 실패 → 권한 거부.
 //    그래서 ~/.claude도 아니고 공백도 없는 이 경로를 쓴다. 아래 훅(HELPER_SRC) forms_dir와 반드시 일치.
 function formsDir() { return path.join(os.homedir(), 'Library', 'claude-session-pets-forms'); }
+// 첨부 파일(보고 입력칸·폼 추가 요청) — 폼 수신함 아래라 settings.json의 같은 허용 규칙으로 세션이 묻지 않고 읽는다
+function attachDir() { return path.join(formsDir(), 'attachments'); }
 function escHtml(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
@@ -1369,7 +1341,25 @@ function formFile(id, ext = '.json') {
 }
 
 // 특정 세션의 미처리 폼 목록 (공용 폴더에서 sessionId로 필터)
-ipcMain.handle('list-forms', (_e, sessionId, provider) => {
+ipcMain.handle('list-forms', (_e, sessionId, provider) => listForms(sessionId, provider));
+// 세션 창 목록용: 아직 답하지 않은 폼 전부(Claude 공용 폴더 + 살아있는 Codex 세션들의 폴더)
+function allPendingForms() {
+  const out = [];
+  try {
+    const dir = formsDir();
+    for (const f of fs.readdirSync(dir)) {
+      if (!f.endsWith('.json') || f.startsWith('.')) continue;
+      try {
+        const file = path.join(dir, f), st = fs.statSync(file); if (st.size > 1024 * 1024) continue;
+        const j = JSON.parse(fs.readFileSync(file, 'utf8')); if (!j.sessionId) continue;
+        out.push({ id: f.replace(/\.json$/, ''), title: j.title || f, sessionId: resolveSid(j.sessionId), sessionName: j.sessionName || null, cwd: j.cwd || '', provider: 'claude', mtimeMs: st.mtimeMs });
+      } catch {}
+    }
+  } catch {}
+  for (const r of codex.rows || []) if (r.sessionId) for (const f of listForms(r.sessionId, 'codex')) out.push({ ...f, cwd: r.cwd, provider: 'codex', sessionName: r.name || null });
+  return out;
+}
+function listForms(sessionId, provider) {
   if (provider === 'codex') {
     const row = codex.rows.find(r => r.sessionId === sessionId);
     if (!row?.cwd) return [];
@@ -1399,10 +1389,10 @@ ipcMain.handle('list-forms', (_e, sessionId, provider) => {
         try { mtimeMs = fs.statSync(path.join(dir, f)).mtimeMs; } catch {}
         return { id, title, sessionId: sid, sessionName, mtimeMs };
       })
-      .filter(x => x.sessionId === sessionId)   // 이 세션의 폼만
+      .filter(x => x.sessionId === sessionId || resolveSid(x.sessionId) === sessionId)   // 이 세션의 폼만(파킹 전 id로 만든 폼 포함)
       .sort((a, b) => b.mtimeMs - a.mtimeMs);
   } catch { return []; }
-});
+}
 
 // 폼 JSON → 앱이 일관된 HTML로 렌더 (내용은 앱이 escape → 안전)
 const FORM_CUSTOM = '__custom__'; // 폼 선택지의 '직접 입력' 센티널 값
@@ -1414,13 +1404,18 @@ function renderFormHtml(form, ctx) {
   const inline = (raw) => {
     const codes = []; // 백틱 코드는 먼저 떼어 두었다가 복원 (자동 표시·굵게 처리에서 제외)
     let t = String(raw).replace(/`([^`\n]+)`/g, (_, c) => '\u0000' + (codes.push(c) - 1) + '\u0000');
+    // http(s) 링크도 먼저 떼어 둔다 → <a>로 복원. 누르면 기본 브라우저로 열린다(세션 창이 창 안 이동을 막고 shell.openExternal)
+    const links = []; const stashLink = (label, url) => '\u0002' + (links.push([label, url]) - 1) + '\u0002';
+    t = t.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => stashLink(label, url))
+      .replace(/https?:\/\/[^\s<>"'`()\[\]\u0000\u0002]*[^\s<>"'`()\[\]\u0000\u0002.,;:!?]/g, (url) => stashLink(url, url));
     t = escHtml(t).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
     t = t.replace(/(^|[^\w.$&#])((?:[A-Za-z_$][\w$]*)(?:(?:\.|::|#)[A-Za-z_$][\w$]*)*(?:\(\))?(?:=[\w.-]+)?)(?![\w$])/g, (m, pre, id) => {
       const code = /[a-z][A-Z]/.test(id) || /[A-Za-z]_[A-Za-z]/.test(id) || /[A-Za-z]\.[A-Za-z]/.test(id) || /=/.test(id) || /\(\)$/.test(id);
       return code ? pre + '<code>' + id + '</code>' : m;
     });
     t = t.replace(/→|-&gt;/g, '<span class="arr">→</span>');
-    return t.replace(/\u0000(\d+)\u0000/g, (_, i) => '<code>' + escHtml(codes[+i]) + '</code>').replace(/\n/g, '<br>');
+    return t.replace(/\u0000(\d+)\u0000/g, (_, i) => '<code>' + escHtml(codes[+i]) + '</code>')
+      .replace(/\u0002(\d+)\u0002/g, (_, i) => '<a href="' + escHtml(links[+i][1]) + '">' + escHtml(links[+i][0]) + '</a>').replace(/\n/g, '<br>');
   };
   const SENT = /(?<=[가-힣A-Za-z0-9)\]%][.!?])\s+(?=\S)/; // 문장 끝(마침표 뒤 공백). v1.2.3·e.g. 같은 점은 공백이 없어 안 끊김
   // \`\`\`언어 코드 블록은 먼저 떼어 문법 색을 입힌다(lib/highlight.js — 보고 창과 같은 테마)
@@ -1470,23 +1465,23 @@ function renderFormHtml(form, ctx) {
     if (type === 'select')
       return `<select class="fin" id="${id}" data-t="select">` +
         opts.map(o => `<option${o === inp.default ? ' selected' : ''}>${escHtml(o)}</option>`).join('') +
-        (hasOwnCustom(opts) ? '' : `<option value="${FORM_CUSTOM}">✏️ 직접 입력</option>`) + `</select>`;
+        (hasOwnCustom(opts) ? '' : `<option value="${FORM_CUSTOM}">직접 입력</option>`) + `</select>`;
     if (type === 'radio' || type === 'approve') {
       const choices = type === 'approve' ? ['승인', '거절', '수정 요청'] : opts;
       return `<div class="opts" id="${id}" data-t="radio">` + choices.map((o, i) =>
         `<label class="opt"><input type="radio" name="${id}" value="${escHtml(o)}"${(o === inp.default || (i === 0 && inp.default == null)) ? ' checked' : ''}><span class="otext">${optLabel(o)}</span>${rec(o)}</label>`).join('') +
-        (hasOwnCustom(choices) ? '' : `<label class="opt opt-custom"><input type="radio" name="${id}" value="${FORM_CUSTOM}"><span class="otext">✏️ 직접 입력</span></label>`) + `</div>`;
+        (hasOwnCustom(choices) ? '' : `<label class="opt opt-custom"><input type="radio" name="${id}" value="${FORM_CUSTOM}"><span class="otext">직접 입력</span></label>`) + `</div>`;
     }
     if (type === 'checkbox')
       return `<div class="opts" id="${id}" data-t="checkbox">` + opts.map(o =>
         `<label class="opt chk"><input type="checkbox" value="${escHtml(o)}"><span class="otext">${optLabel(o)}</span>${rec(o)}</label>`).join('') +
-        (hasOwnCustom(opts) ? '' : `<label class="opt chk opt-custom"><input type="checkbox" value="${FORM_CUSTOM}"><span class="otext">✏️ 직접 입력</span></label>`) + `</div>`;
+        (hasOwnCustom(opts) ? '' : `<label class="opt chk opt-custom"><input type="checkbox" value="${FORM_CUSTOM}"><span class="otext">직접 입력</span></label>`) + `</div>`;
     return `<textarea class="fin" id="${id}" data-t="textarea" rows="4"></textarea>`;
   };
   // 선택형(승인/선택/라디오/체크) 아래 텍스트 칸: 평소엔 '첨언'(선택한 처리를 따르되 참고), '직접 입력' 선택 시 그 자체가 답
   const CHOICE = new Set(['approve', 'select', 'radio', 'checkbox']);
   const manualField = (it) => CHOICE.has((it.input || {}).type)
-    ? `<div class="manual"><label><span class="mlabel">첨언 (선택)</span> <small class="mhint">선택한 처리를 따르되, 여기 적은 내용을 참고해 진행합니다</small></label><textarea class="fmanual" data-manual rows="2" placeholder="덧붙일 요청이나 주의사항이 있으면 적어 주세요"></textarea></div>`
+    ? `<div class="manual closed"><button type="button" class="madd">+ 첨언 추가</button><div class="mbox"><label><span class="mlabel">첨언 (선택)</span> <small class="mhint">선택한 처리를 따르되, 여기 적은 내용을 참고해 진행합니다</small></label><textarea class="fmanual" data-manual rows="2" placeholder="덧붙일 요청이나 주의사항이 있으면 적어 주세요"></textarea></div></div>`
     : '';
   const total = items.length;
   const cards = items.map((it, n) => `
@@ -1499,7 +1494,7 @@ function renderFormHtml(form, ctx) {
           ${diagramHtml(it.diagram)}
           ${it.detail ? `<div class="detail">${rich(it.detail)}</div>` : ''}
           ${tableHtml(it.table)}
-          ${it.proposal ? `<div class="proposal"><div class="ptitle">💡 제안</div>${rich(it.proposal)}</div>` : ''}
+          ${it.proposal ? `<div class="proposal"><div class="ptitle">제안</div>${rich(it.proposal)}</div>` : ''}
         </div>
         <div class="ask">
           ${it.input && it.input.label ? `<div class="flabel">${escHtml(it.input.label)}</div>` : ''}
@@ -1510,104 +1505,105 @@ function renderFormHtml(form, ctx) {
   return `<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <title>${escHtml(form.title || '세션 입력')}</title>
 <style>
-  /* 문서형 밝은 테마 + 넓은 창에서 2단(왼쪽 설명·오른쪽 선택지 고정) — 사용자 선택(2026-09) */
-  :root{color-scheme:light;--bg:#f7f5f2;--panel:#ffffff;--panel2:#faf7f3;--ink:#1c1a18;--body:#3a3531;--muted:#756c63;--accent:#c4552f;--accent-bg:#fdf1ec;--line:#e9e3dc;--line2:#d8cfc5;--ok:#2f8a3e;--bad:#c93b2b;--warn:#b7791f;--head:96px}
+  /* 세션 창 A 정돈형(2026-10 사용자 선택): 한 단(최대 768px) 가운데 · 얇은 테두리 카드 · 작은 버튼 · macOS 다크/라이트를 따른다.
+     옛 2단 배치(선택지 오른쪽 고정)는 이 안으로 바꾸며 뺐다 */
+  :root{color-scheme:light dark;--bg:#ffffff;--panel:#ffffff;--panel2:#f7f6f4;--ink:#1d1b19;--body:#4a4540;--muted:#7b756e;--accent:#b4532a;--accent-bg:#fdf6f2;--accent-line:#d9774b;--line:#ebe8e4;--line2:#e0dcd6;--ok:#2b7a49;--bad:#b3261e;--warn:#9a6312;--btn:#1d1b19;--btn-ink:#ffffff;--code-bg:#f3efea;--code-ink:#8a3a18;
+    --t-bad-bg:#fdf0ee;--t-bad-line:#e7a79e;--t-bad-ink:#8f2418;--t-good-bg:#eef8f0;--t-good-line:#9fd1a7;--t-good-ink:#1f6b2c;--t-warn-bg:#fdf6e7;--t-warn-line:#e8c78f;--t-warn-ink:#7a4f0e}
+  @media (prefers-color-scheme: dark){:root{--bg:#1c1b1a;--panel:#1c1b1a;--panel2:#252321;--ink:#ecebe8;--body:#d3cec7;--muted:#a19b93;--accent:#f0a37c;--accent-bg:#3a2a22;--accent-line:#e08a5c;--line:#33312e;--line2:#423f3b;--ok:#6fd496;--bad:#f2948a;--warn:#e7bc6a;--btn:#e08a5c;--btn-ink:#1c1b1a;--code-bg:#2e2c2a;--code-ink:#f3b896;
+    --t-bad-bg:#3b2422;--t-bad-line:#7a3b33;--t-bad-ink:#f6b3aa;--t-good-bg:#1f3326;--t-good-line:#3f7a50;--t-good-ink:#a6e2b5;--t-warn-bg:#382c18;--t-warn-line:#7a5f2c;--t-warn-ink:#efcf8f}}
   *{box-sizing:border-box}
-  html{scroll-padding-top:calc(var(--head) + 16px)}
-  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI",sans-serif;line-height:1.72;font-size:15.5px;-webkit-font-smoothing:antialiased}
-  .wrap{margin:0 auto;padding:0 clamp(16px,3vw,44px)} /* 폭 고정 없음: 창 크기를 바꾸면 그대로 늘고 줄어든다(사용자 요청 2026-10) */
-  header{position:sticky;top:0;z-index:2;background:rgba(247,245,242,.94);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
-  header .wrap{padding-top:20px;padding-bottom:14px}
-  header h1{margin:0 0 4px;font-size:21px;line-height:1.4;letter-spacing:-.01em}
-  header p{margin:0;color:var(--muted);font-size:14px}
-  main.wrap{padding-top:24px;padding-bottom:calc(var(--foot,90px) + 40px);display:flex;flex-direction:column;gap:22px} /* ⚠️ .wrap의 padding 단축 속성이 덮지 않게 main.wrap으로 */
-  .card{background:var(--panel);border-radius:14px;padding:24px 28px 26px;box-shadow:0 1px 2px rgba(0,0,0,.04),0 0 0 1px var(--line)}
-  .chead{display:flex;align-items:center;gap:8px;margin-bottom:8px}
-  .num{font-size:12px;font-weight:700;color:var(--muted);background:#f1ede8;border-radius:6px;padding:2px 8px;font-variant-numeric:tabular-nums}
-  .kind{font-size:12px;font-weight:700;border-radius:999px;padding:2px 10px}
-  .k-issue{background:#fbe6dd;color:#a8431e}
-  .k-q{background:#e3edfa;color:#2b5d9f}
-  .card h2{margin:0 0 6px;font-size:19px;line-height:1.45;letter-spacing:-.01em}
-  .summary{margin:0 0 4px;font-size:16.5px;font-weight:600;color:var(--ink);line-height:1.6}
-  .cbody{margin-top:14px}
-  .cmain{display:flex;flex-direction:column;gap:14px;min-width:0}
+  html{scroll-padding-top:16px}
+  body{margin:0;background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Segoe UI",sans-serif;line-height:1.65;font-size:14.5px;-webkit-font-smoothing:antialiased}
+  .wrap{max-width:768px;margin:0 auto;padding:0 24px}
+  header .wrap{padding-top:28px;padding-bottom:2px}
+  header h1{margin:0 0 4px;font-size:22px;line-height:1.35;letter-spacing:-.01em}
+  header p{margin:0;color:var(--muted);font-size:14px;overflow-wrap:anywhere}
+  a{color:var(--accent);text-underline-offset:2px} a:hover{text-decoration-thickness:2px}
+  main.wrap{padding-top:20px;padding-bottom:calc(var(--foot,64px) + 32px);display:flex;flex-direction:column;gap:14px} /* ⚠️ .wrap의 padding 단축 속성이 덮지 않게 main.wrap으로 */
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:20px 22px}
+  .chead{display:flex;align-items:center;gap:6px;margin-bottom:6px;font-size:12px;line-height:1.4}
+  .num{font-weight:600;color:var(--accent);font-variant-numeric:tabular-nums}
+  .kind{color:var(--muted)} .kind::before{content:'·';margin-right:6px;color:var(--line2)}
+  .k-issue{color:var(--warn)}
+  .card h2{margin:0 0 4px;font-size:17px;line-height:1.45;letter-spacing:-.005em}
+  .summary{margin:0 0 2px;font-size:15px;font-weight:600;color:var(--ink);line-height:1.6}
+  .cbody{margin-top:10px}
+  .cmain{display:flex;flex-direction:column;gap:12px;min-width:0}
   .detail{color:var(--body)}
   .detail p,.proposal p{margin:0 0 8px}
   .detail p:last-child,.proposal p:last-child{margin-bottom:0}
-  .sents{margin:0 0 8px;padding:0;list-style:none;display:flex;flex-direction:column;gap:6px}
+  .sents{margin:0 0 8px;padding:0;list-style:none;display:flex;flex-direction:column;gap:5px}
   .sents:last-child{margin-bottom:0}
-  .sents li{position:relative;padding-left:16px}
-  .sents li::before{content:'';position:absolute;left:3px;top:.74em;width:5px;height:5px;border-radius:50%;background:#b3a699}
-  .proposal .sents li::before{background:var(--accent)}
-  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.86em;background:#f3efea;border-radius:4px;padding:1px 4px;color:#8a3a18;overflow-wrap:anywhere}
-  b{color:#000}
+  .sents li{position:relative;padding-left:14px}
+  .sents li::before{content:'';position:absolute;left:2px;top:.72em;width:4px;height:4px;border-radius:50%;background:var(--muted)}
+  code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.86em;background:var(--code-bg);border-radius:5px;padding:1px 5px;color:var(--code-ink);overflow-wrap:anywhere}
+  b{color:var(--ink)}
   .arr{color:var(--accent);font-weight:700;padding:0 1px}
-  .proposal{background:#fdf6f2;border-left:4px solid var(--accent);border-radius:8px;padding:12px 16px;color:var(--body)}
-  .ptitle{font-size:13px;font-weight:700;color:var(--accent);margin-bottom:4px}
+  .proposal{background:var(--panel2);border-radius:10px;padding:12px 14px;color:var(--body)}
+  .ptitle{font-size:12px;font-weight:600;color:var(--accent);margin-bottom:2px}
   /* 흐름도 */
-  .diagram{display:flex;flex-direction:column;gap:10px;background:var(--panel2);border-radius:10px;padding:14px 16px}
+  .diagram{display:flex;flex-direction:column;gap:10px;background:var(--panel2);border-radius:10px;padding:12px 14px}
   .flow{display:flex;flex-direction:column;gap:6px}
-  .flowlabel{font-size:12.5px;font-weight:700;color:var(--muted)}
+  .flowlabel{font-size:12px;font-weight:600;color:var(--muted)}
   .steps{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;align-items:stretch;gap:6px 0}
-  .step{display:flex;flex-direction:column;justify-content:center;background:#fff;border:1.5px solid var(--line2);border-radius:8px;padding:6px 11px;font-size:14px;line-height:1.45;max-width:260px}
+  .step{display:flex;flex-direction:column;justify-content:center;background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:5px 10px;font-size:13.5px;line-height:1.45;max-width:260px}
   .step small{font-size:12px;color:var(--muted);margin-top:1px}
-  .step:not(:last-child){margin-right:26px;position:relative}
-  .step:not(:last-child)::after{content:'→';position:absolute;right:-21px;top:50%;transform:translateY(-50%);color:#a3968a;font-weight:700}
-  .t-bad{border-color:#e7a79e;background:#fdf0ee;color:#8f2418}
-  .t-good{border-color:#9fd1a7;background:#eef8f0;color:#1f6b2c}
-  .t-warn{border-color:#e8c78f;background:#fdf6e7;color:#7a4f0e}
-  .t-now{border-color:var(--accent);box-shadow:0 0 0 2px rgba(196,85,47,.15)}
+  .step:not(:last-child){margin-right:24px;position:relative}
+  .step:not(:last-child)::after{content:'→';position:absolute;right:-19px;top:50%;transform:translateY(-50%);color:var(--muted)}
+  .t-bad{border-color:var(--t-bad-line);background:var(--t-bad-bg);color:var(--t-bad-ink)}
+  .t-good{border-color:var(--t-good-line);background:var(--t-good-bg);color:var(--t-good-ink)}
+  .t-warn{border-color:var(--t-warn-line);background:var(--t-warn-bg);color:var(--t-warn-ink)}
+  .t-now{border-color:var(--accent-line);box-shadow:0 0 0 2px var(--accent-bg)}
   /* 비교표 */
   .tblwrap{overflow-x:auto}
-  .tbl{border-collapse:collapse;width:100%;font-size:14px}
+  .tbl{border-collapse:collapse;width:100%;font-size:13.5px}
   .tbl th,.tbl td{border-bottom:1px solid var(--line);padding:7px 10px;text-align:left;vertical-align:top}
-  .tbl th{font-size:12.5px;color:var(--muted);font-weight:700;background:var(--panel2)}
-  .extra-card{border:1.5px dashed var(--line2);box-shadow:none;background:var(--panel2)}
-  .k-extra{background:#e9f3ea;color:#2f6b36}
-  .extra-hint{margin:0 0 10px;color:var(--muted);font-size:14px}
+  .tbl th{font-size:12px;color:var(--muted);font-weight:600}
+  .extra-card .atts{margin-top:10px}
+  .extra-card{border-style:dashed;border-color:var(--line2);background:transparent}
+  .k-extra{color:var(--ok)} .extra-card .kind::before{display:none}
+  .extra-hint{margin:0 0 10px;color:var(--muted);font-size:13.5px}
   /* 선택 영역 */
-  .ask{margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
-  .flabel{font-size:15.5px;font-weight:700;color:var(--ink);margin:0 0 10px}
+  .ask{margin-top:14px;padding-top:14px;border-top:1px solid var(--line)}
+  .flabel{font-size:12.5px;font-weight:600;color:var(--muted);margin:0 0 8px}
   .opts{display:flex;flex-direction:column;gap:8px}
-  .opt{display:flex;align-items:center;gap:12px;padding:11px 14px;border:1.5px solid var(--line2);border-radius:10px;background:#fff;cursor:pointer;transition:border-color .12s,background .12s}
-  .opt:hover{border-color:#bfb2a5;background:#fcfaf8}
-  .opt:has(input:checked){border-color:var(--accent);background:var(--accent-bg)}
-  .opt input{margin:0;width:18px;height:18px;flex:none;accent-color:var(--accent)}
-  .otext{flex:1;font-size:15px;color:var(--ink);line-height:1.5}
-  .osub{display:block;font-size:13px;color:var(--muted);margin-top:2px;line-height:1.5}
-  .opt-custom .otext{color:#9a4a2a}
-  .rec{font-style:normal;font-size:11.5px;font-weight:700;color:#fff;background:var(--ok);border-radius:999px;padding:1px 8px;flex:none}
-  .fin{width:100%;background:#fff;border:1.5px solid var(--line2);border-radius:10px;color:var(--ink);padding:10px 13px;font:inherit;font-size:15px}
-  .fin:focus,.fmanual:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 3px rgba(196,85,47,.15)}
-  textarea.fin{resize:vertical;min-height:96px}
+  .opt{display:flex;align-items:center;gap:12px;min-height:46px;padding:9px 14px;border:1px solid var(--line2);border-radius:11px;background:var(--panel);cursor:pointer;transition:border-color .12s,background .12s}
+  .opt:hover{background:var(--panel2)}
+  .opt:has(input:checked){border-color:var(--accent-line);background:var(--accent-bg);box-shadow:inset 0 0 0 .5px var(--accent-line)}
+  .opt input{margin:0;width:17px;height:17px;flex:none;accent-color:var(--accent-line)}
+  .otext{flex:1;font-size:14.5px;color:var(--ink);line-height:1.5}
+  .osub{display:block;font-size:12.5px;color:var(--muted);margin-top:1px;line-height:1.5}
+  .opt-custom{border-style:dashed} .opt-custom .otext{color:var(--muted)}
+  .rec{font-style:normal;font-size:11.5px;font-weight:600;color:var(--accent);flex:none}
+  .fin{width:100%;background:var(--panel);border:1px solid var(--line2);border-radius:10px;color:var(--ink);padding:9px 12px;font:inherit;font-size:14.5px}
+  .fin:focus,.fmanual:focus{outline:none;border-color:var(--accent-line);box-shadow:0 0 0 3px var(--accent-bg)}
+  textarea.fin{resize:vertical;min-height:92px}
   select.fin{appearance:auto}
-  .manual{margin-top:14px}
-  .manual label{display:block;font-size:13.5px;font-weight:700;color:var(--muted);margin-bottom:6px}
-  .manual small{font-weight:400;color:#948a80}
+  .manual{margin-top:8px}
+  .madd{border:0;background:none;height:auto;padding:4px 0;font-size:13px;font-weight:500;color:var(--accent);cursor:pointer}
+  .manual.closed .mbox{display:none} .manual:not(.closed) .madd{display:none}
+  .manual label{display:block;font-size:12.5px;font-weight:600;color:var(--muted);margin:4px 0 6px}
+  .manual small{font-weight:400}
   .manual.is-custom .mlabel{color:var(--accent)}
-  .manual.is-custom .fmanual{border-color:var(--accent);border-style:solid}
-  .fmanual{width:100%;background:#fff;border:1.5px dashed var(--line2);border-radius:10px;color:var(--ink);padding:9px 13px;font:inherit;font-size:14.5px;resize:vertical;min-height:46px}
+  .manual.is-custom .fmanual{border-color:var(--accent-line);border-style:solid}
+  .fmanual{width:100%;background:var(--panel);border:1px dashed var(--line2);border-radius:10px;color:var(--ink);padding:9px 12px;font:inherit;font-size:14px;resize:vertical;min-height:44px}
   .fmanual.need{border-color:var(--bad)!important;box-shadow:0 0 0 3px rgba(201,59,43,.15)}
-  .fmanual::placeholder,.fin::placeholder{color:#aaa096}
-  /* 넓은 창: 2단 — 왼쪽 설명, 오른쪽 선택지(스크롤해도 따라옴) */
-  @media (min-width: 980px){
-    .cbody{display:grid;grid-template-columns:minmax(0,2fr) minmax(300px,1fr);gap:28px;align-items:start}
-    .ask{margin-top:0;padding-top:0;border-top:none;position:sticky;top:calc(var(--head) + 16px)}
-  }
-  footer{position:fixed;bottom:0;left:0;right:0;background:rgba(247,245,242,.96);backdrop-filter:blur(8px);border-top:1px solid var(--line)}
-  footer .wrap{padding-top:14px;padding-bottom:16px;display:flex;gap:10px;align-items:center}
-  button{font:inherit;font-size:15px;font-weight:700;border-radius:10px;padding:11px 18px;cursor:pointer;border:1.5px solid var(--line2);background:#fff;color:var(--ink)}
-  #send{background:var(--accent);color:#fff;border-color:var(--accent);flex:1}
-  #send kbd{font:inherit;font-size:12px;font-weight:600;opacity:.8;margin-left:8px}
+  .fmanual::placeholder,.fin::placeholder{color:var(--muted);opacity:.75}
+  footer{position:fixed;bottom:0;left:0;right:0;background:var(--bg);border-top:1px solid var(--line)}
+  footer .wrap{max-width:none;padding:12px 28px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+  .fspace{flex:1}
+  button{font:inherit;font-size:13.5px;font-weight:600;border-radius:9px;height:36px;padding:0 16px;cursor:pointer;border:1px solid var(--line2);background:var(--panel);color:var(--ink)}
+  button:hover{background:var(--panel2)}
+  #send{background:var(--btn);color:var(--btn-ink);border-color:transparent;padding:0 18px}
+  #send:hover{filter:brightness(1.08)}
+  #send kbd{font:inherit;font-size:12px;font-weight:500;opacity:.6;margin-left:6px}
   #send:disabled{opacity:.5;cursor:default}
-  #cancel{background:transparent;color:var(--muted)}
-  #cancelwork{background:transparent;color:var(--bad);border-color:#ebb7af}
+  #cancelwork{border:0;background:none;color:var(--bad);padding:0 6px;font-weight:500}
   #cancelwork:disabled{opacity:.5;cursor:default}
   /* 전송 진행: 로그 대신 진행 막대 + 한 줄 상태 (사용자 요청 2026-10 '로그 같은 게 떠서 이상해') */
-  footer .wrap{flex-wrap:wrap}
-  #sendstate{flex-basis:100%;display:flex;align-items:center;gap:12px;font-size:13.5px;color:var(--muted)}
-  #sendstate .pbar{flex:1;height:6px;border-radius:3px;background:var(--line);overflow:hidden;position:relative}
-  #sendstate .pbar i{position:absolute;top:0;bottom:0;left:0;width:35%;border-radius:3px;background:var(--accent);animation:slide 1.1s ease-in-out infinite}
+  #sendstate{flex-basis:100%;display:flex;align-items:center;gap:12px;font-size:13px;color:var(--muted)}
+  #sendstate .pbar{flex:1;height:4px;border-radius:2px;background:var(--line);overflow:hidden;position:relative}
+  #sendstate .pbar i{position:absolute;top:0;bottom:0;left:0;width:35%;border-radius:2px;background:var(--accent-line);animation:slide 1.1s ease-in-out infinite}
   #sendstate.ok .pbar i{width:100%;animation:none;background:var(--ok);transition:width .3s}
   #sendstate.bad .pbar i{width:100%;animation:none;background:var(--bad)}
   #sendstate.ok #sendmsg{color:var(--ok)} #sendstate.bad #sendmsg{color:var(--bad)}
@@ -1615,26 +1611,35 @@ function renderFormHtml(form, ctx) {
   @keyframes slide{0%{left:-35%}100%{left:100%}}
   #sendstate[hidden]{display:none}
   ${HL_CSS}
+${ATTACH_CSS}
 </style></head>
 <body>
-  <header><div class="wrap"><h1>${escHtml(form.title || '세션 입력')}</h1><p>${escHtml(form.intro || '선택/입력 후 전송하면 이 세션이 이어서 작업합니다.')}</p></div></header>
+  <header><div class="wrap"><h1>${escHtml(form.title || '세션 입력')}</h1><p>${inline(form.intro || '답을 보내면 이 세션이 이어서 작업해요.')}</p></div></header>
   <main id="form" class="wrap">${cards}
     <section class="card extra-card">
       <div class="chead"><span class="kind k-extra">추가 요청</span></div>
       <h2>질문 외에 더 시킬 일이 있나요?</h2>
       <p class="extra-hint">위 답과 함께 세션에 전달됩니다. 없으면 비워 두세요.</p>
-      <textarea id="extra" class="fin" rows="4" placeholder="예: 끝나면 테스트도 돌려 주세요 / README도 같이 고쳐 주세요"></textarea>
+      <textarea id="extra" class="fin" rows="4" placeholder="예: 끝나면 테스트도 돌려 주세요 / README도 같이 고쳐 주세요 (이미지·파일은 ⌘V나 끌어다 놓기)"></textarea>
+      <div class="atts" id="atts" hidden></div>
     </section>
   </main>
   <footer><div class="wrap">
     <div id="sendstate" hidden><div class="pbar"><i></i></div><span id="sendmsg"></span></div>
-    <button id="cancel">닫기</button>
     <button id="cancelwork">작업 취소</button>
-    <button id="send">전송하고 작업 진행 →<kbd>⌘↩</kbd></button>
+    <span class="fspace"></span>
+    <button id="cancel">닫기</button>
+    <button id="send">보내기<kbd>⌘↩</kbd></button>
   </div></footer>
 <script>
+${COPY_JS}
+${ATTACH_JS}
   const CTX = ${JSON.stringify(ctx || {}).replace(/</g, '\\u003c')};
   const DKEY = 'sform-draft:' + (CTX.id || 'form');
+  // 추가 요청 칸 첨부: 칸에 ⌘V, 창 어디든 끌어다 놓기 → 추가 요청 카드로 스크롤
+  const exCard = document.querySelector('.extra-card');
+  const att = setupAttach({ api: (f) => window.sessionForm.attach(f), tray: document.getElementById('atts'), zone: document.getElementById('extra'), storeKey: DKEY + ':att',
+    say: (m, k) => progress(m, k), onDrop: () => exCard.scrollIntoView({ block: 'center', behavior: 'smooth' }) });
   function fieldVal(card){
     const el = card.querySelector('[data-t]'); if (!el) return null;
     const t = el.dataset.t;
@@ -1659,6 +1664,7 @@ function renderFormHtml(form, ctx) {
       } else ans[iid] = txt ? { choice: sel, note: txt } : sel;
     });
     const ex = document.getElementById('extra'); if (ex && ex.value.trim()) ans.__extra = ex.value.trim(); // 질문 외 추가 요청
+    if (att.count()) ans.__extraFiles = att.paths(); // 추가 요청 칸 첨부
     return ans;
   }
   // 아래 칸 모드 전환: '직접 입력' 선택 → 이름·안내를 '직접 입력'으로, 아니면 '첨언'
@@ -1666,12 +1672,14 @@ function renderFormHtml(form, ctx) {
     const box = card.querySelector('.manual'); if (!box) return;
     const custom = isCustom(fieldVal(card)); const ta = box.querySelector('.fmanual');
     box.classList.toggle('is-custom', custom);
+    if (custom || ta.value.trim()) box.classList.remove('closed'); // 직접 입력이거나 적어 둔 게 있으면 펼친다
     box.querySelector('.mlabel').textContent = custom ? '직접 입력' : '첨언 (선택)';
     box.querySelector('.mhint').textContent = custom ? '위 선택지 대신 이 내용대로 처리합니다' : '선택한 처리를 따르되, 여기 적은 내용을 참고해 진행합니다';
     ta.placeholder = custom ? '원하는 처리를 직접 적어 주세요' : '덧붙일 요청이나 주의사항이 있으면 적어 주세요';
     if (!custom) ta.classList.remove('need');
   }
   function updateAll(){ document.querySelectorAll('main .card[data-id]').forEach(updateManual); }
+  document.addEventListener('click', (e) => { const b = e.target.closest && e.target.closest('.madd'); if (!b) return; const box = b.closest('.manual'); box.classList.remove('closed'); box.querySelector('.fmanual').focus(); });
   document.addEventListener('change', (e) => { const card = e.target.closest && e.target.closest('.card'); if (!card) return; updateManual(card);
     if (e.target.value === CUSTOM && e.target.checked !== false) { const ta = card.querySelector('.fmanual'); if (ta) ta.focus(); } });
   // 직접 입력을 골랐는데 비어 있으면 전송을 막는다
@@ -1746,8 +1754,8 @@ function renderFormHtml(form, ctx) {
   window.sessionForm.onDone(d => {
     if (d.code === 0) {
       try { localStorage.removeItem(DKEY); } catch (e) {}
-      progress('세션에 전달했어요 — 이 창은 곧 닫혀요', 'ok');
-      setTimeout(() => window.sessionForm.cancel(), 1200); // cancel() = 창 닫기(close-form)
+      progress('세션에 전달했어요', 'ok'); att.clear();
+      setTimeout(() => window.sessionForm.cancel({ auto: true, id: CTX.id }), 1200); // close-form: 세션 창이 다음 폼(없으면 그 세션 보고)으로 넘긴다 — 창은 닫지 않음
     } else {
       progress('전송 실패' + (d.error ? ': ' + d.error : ' (코드 ' + d.code + ')') + ' · 입력은 저장돼 있어요', 'bad');
       send.disabled = false; send.textContent = '다시 전송';
@@ -1757,25 +1765,17 @@ function renderFormHtml(form, ctx) {
 </body></html>`;
 }
 
-let formWin = null;
-ipcMain.handle('open-form', (_e, { id }) => {
+// ── 세션 창(lib/sessionwin.js): 입력 폼과 최종 보고를 한 창에서, 왼쪽 목록으로 세션을 바꿔 본다 ──
+// 폼 JSON → HTML 파일(공용 폴더에 남김). CTX(id)는 renderFormHtml이 HTML에 직접 박음(로드 전에 확정)
+function formHtmlFile(id) {
   try {
     const form = JSON.parse(fs.readFileSync(formFile(id), 'utf8'));
-    const html = renderFormHtml(form, { id });
     const htmlPath = formFile(id, '.html');
-    fs.writeFileSync(htmlPath, html); // 렌더된 HTML도 공용 폴더에 남김
-    if (formWin && !formWin.isDestroyed()) formWin.close();
-    // 기본 창을 넉넉하게(가독성): 폭 1240(2단 배치), 높이는 작업 영역에 맞춰 최대 1000, 화면 가운데. 좁히면 1단으로
-    let fwa = { width: 1400, height: 1000 }; try { fwa = screen.getPrimaryDisplay().workArea; } catch {}
-    const fw = Math.min(1240, fwa.width - 60), fh = Math.min(1000, fwa.height - 40);
-    formWin = new BrowserWindow({
-      width: fw, height: fh, minWidth: 560, minHeight: 480, center: true, title: form.title || '세션 입력', show: true, backgroundColor: '#f7f5f2',
-      webPreferences: { preload: path.join(__dirname, 'form-preload.js'), contextIsolation: true, nodeIntegration: false },
-    });
-    formWin.loadFile(htmlPath); // CTX(id)는 renderFormHtml이 HTML에 직접 박음(로드 전에 확정)
-    return { ok: true };
+    fs.writeFileSync(htmlPath, renderFormHtml(form, { id }));
+    return { ok: true, htmlPath, title: form.title || '입력 폼' };
   } catch (err) { return { ok: false, error: String(err.message || err) }; }
-});
+}
+ipcMain.handle('open-form', (_e, { id }) => { try { const r = sessWin().openWith({ formId: id }); if (petMgr) petMgr.clearDim(); return r; } catch (err) { return { ok: false, error: String(err.message || err) }; } });
 
 // ── 최종 보고 보기: 세션의 마지막 턴 답변을 문서형 창으로 (읽기 전용, 스크립트 없음) ──
 function sessionTranscriptFile(provider, sessionId, cwd) {
@@ -1784,50 +1784,151 @@ function sessionTranscriptFile(provider, sessionId, cwd) {
     return meta ? meta.file : null;
   }
   const ok = (f) => { try { return fs.statSync(f).isFile(); } catch { return false; } };
+  sessionId = resolveSid(sessionId); // 파킹된 세션 → 잡의 대화
   if (/^[\w-]{8,}$/.test(sessionId || '')) {
     if (cwd && ok(path.join(projectDir(cwd), sessionId + '.jsonl'))) return path.join(projectDir(cwd), sessionId + '.jsonl');
     // 폴더가 옮겨졌거나 하위 폴더에서 시작한 세션 → 모든 프로젝트 폴더에서 같은 이름을 찾는다
     const root = path.join(os.homedir(), '.claude', 'projects');
     try { for (const d of fs.readdirSync(root)) { const f = path.join(root, d, sessionId + '.jsonl'); if (ok(f)) return f; } } catch {}
+    return null; // 아직 기록이 없는 새 세션 — 같은 폴더의 최신(=다른 세션) 기록을 보여 주지 않는다
   }
   const rows = cwd ? listSessionsForCwd(cwd) : [];
   return rows.length ? path.join(projectDir(cwd), rows[0].sessionId + '.jsonl') : null;
 }
-let reportWin = null, reportCtx = null;
-ipcMain.handle('open-report', (_e, { provider, sessionId, cwd, name } = {}) => {
+// 보고 HTML 파일. 아직 답변이 없거나 기록을 못 찾으면 그 사실을 보고 자리에 적는다(세션 창에선 빈 화면 대신)
+const HISTORY_TURNS = 10; // 처음 보여 줄 턴 수(이번 턴 포함), 위로 스크롤하면 10턴씩 더(사용자 선택)
+function reportHtmlFile({ provider, sessionId, cwd, name, pending, draftKey, clearDraft, marks, gotoTs, gotoSaved } = {}) {
+  let rep = { text: '', prompt: '', tsMs: null }, history = [], more = false;
   try {
     const file = sessionTranscriptFile(provider, sessionId, cwd);
-    if (!file) return { ok: false, error: 'notfound' };
-    const rep = provider === 'codex' ? report.codexReport(file) : report.claudeReport(file);
-    if (!rep.text) return { ok: false, error: 'empty' };
-    const title = name || (cwd ? path.basename(cwd) : '최종 보고');
-    reportCtx = { provider, sessionId, cwd, name: title };
-    const htmlPath = path.join(app.getPath('userData'), 'report.html');
-    fs.writeFileSync(htmlPath, report.renderReportHtml({ ...rep, title, cwd: cwd ? cwd.replace(os.homedir(), '~') : '', provider, nonce: crypto.randomBytes(16).toString('base64') }));
-    if (!reportWin || reportWin.isDestroyed()) {
-      let fwa = { width: 1400, height: 1000 }; try { fwa = screen.getPrimaryDisplay().workArea; } catch {}
-      reportWin = new BrowserWindow({
-        width: Math.min(1100, fwa.width - 60), height: Math.min(920, fwa.height - 40), minWidth: 480, minHeight: 360, center: true,
-        title, backgroundColor: '#f7f5f2', webPreferences: { preload: path.join(__dirname, 'report-preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true },
-      });
-      // 본문 링크(http/https만 렌더됨)는 기본 브라우저로. 창 안 이동은 막는다
-      reportWin.webContents.on('will-navigate', (e, url) => { e.preventDefault(); if (/^https?:/.test(url)) shell.openExternal(url); });
-      reportWin.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
+    if (file) {
+      const r = report.readTurns(file, provider, HISTORY_TURNS); more = r.more;
+      // 보낸 직후(pending)엔 기록의 마지막 턴도 이전 대화다
+      if (pending) history = r.turns; else { history = r.turns.slice(0, -1); rep = r.turns[r.turns.length - 1] || rep; }
     }
-    reportWin.setTitle(title);
-    reportWin.loadFile(htmlPath);
-    reportWin.show(); reportWin.focus();
-    return { ok: true };
+  } catch {}
+  const shown = history.length + (pending ? 0 : (rep.text || rep.prompt ? 1 : 0));
+  const title = name || (cwd ? path.basename(cwd) : '최종 보고');
+  const htmlPath = path.join(app.getPath('userData'), 'report.html');
+  fs.writeFileSync(htmlPath, report.renderReportHtml({ ...rep, text: rep.text || '아직 보여 줄 답변이 없어요.', title, cwd: cwd ? cwd.replace(os.homedir(), '~') : '', provider, nonce: crypto.randomBytes(16).toString('base64'), pending, draftKey, clearDraft, history, more, shown, attachDir: attachDir(), marks, gotoTs, gotoSaved }));
+  return { ok: true, htmlPath, empty: !rep.text, tsMs: rep.tsMs || 0 };
+}
+// 세션 창 목록 정렬용: 그 세션에 마지막 턴 답변이 있는지·시각. 기록 파일 (mtime,size)가 같으면 다시 읽지 않는다
+const reportInfoCache = new Map();
+function reportInfo({ provider, sessionId, cwd } = {}) {
+  const file = sessionTranscriptFile(provider, sessionId, cwd); if (!file) return { has: false, tsMs: 0 };
+  let st; try { st = fs.statSync(file); } catch { return { has: false, tsMs: 0 }; }
+  const c = reportInfoCache.get(file); if (c && c.mtimeMs === st.mtimeMs && c.size === st.size) return c.info;
+  let info = { has: false, tsMs: 0 };
+  try { const r = provider === 'codex' ? report.codexReport(file) : report.claudeReport(file); info = { has: !!r.text, tsMs: r.tsMs || (r.text ? st.mtimeMs : 0) }; } catch {}
+  reportInfoCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, info });
+  if (reportInfoCache.size > 200) reportInfoCache.delete(reportInfoCache.keys().next().value);
+  return info;
+}
+let _sessFolders = null;
+function sessFolders() { if (!_sessFolders) _sessFolders = require('./lib/folders').createFolderStore(path.join(app.getPath('userData'), 'session-folders.json'), { home: os.homedir() }); return _sessFolders; }
+// 펫 우클릭 '폴더로 옮기기…' → 폴더 목록 메뉴(현재 폴더에 체크) / 고르면 그 세션의 저장소 루트를 그 폴더로
+function folderMenuItems(cwd) {
+  const c = sessWin().folderChoices(cwd); if (!c) return null;
+  const items = c.folders.map(f => ({ id: 'mvf:' + f.key, icon: f.key === c.current ? 'check' : '', label: f.name }));
+  items.push({ sep: true }, { id: 'mvf:', icon: 'refresh', label: '자동 폴더로 되돌리기' });
+  return items;
+}
+// 세션 창 책갈피·메모(lib/notes.js) — userData/session-notes.json
+let _sessNotes = null;
+function sessNotes() { if (!_sessNotes) _sessNotes = require('./lib/notes').createNotesStore(path.join(app.getPath('userData'), 'session-notes.json')); return _sessNotes; }
+let _sessWin = null;
+function sessWin() {
+  if (!_sessWin) _sessWin = require('./lib/sessionwin').createSessionWindow({ BrowserWindow, WebContentsView, screen, shell, dirname: __dirname, deps: {
+    sessions: () => (petMgr ? petMgr.listView() : []),
+    forms: () => allPendingForms(),
+    reportInfo,
+    formHtml: formHtmlFile,
+    reportHtml: reportHtmlFile,
+    ackPet: (id) => petMgr && petMgr.petAction(id, 'ack'),
+    focusPet: (id) => petMgr && petMgr.petAction(id, 'focus'),
+    menuPet: (id, x, y) => petMgr && petMgr.petAction(id, 'menu', { x, y }), // 펫 창이 자기 메뉴 항목으로 메뉴 창을 연다
+    folders: sessFolders(), // 목록의 프로젝트 폴더(자동 묶기 + 직접 옮기기·이름 바꾸기)
+    notes: sessNotes(), // 책갈피·메모
+    dark: () => require('electron').nativeTheme.shouldUseDarkColors,
+    tilde: (p) => String(p || '').replace(os.homedir(), '~'),
+  } });
+  return _sessWin;
+}
+ipcMain.on('sess-nav-pick', (_e, sel) => { try { sessWin().pick(sel); } catch {} });
+ipcMain.on('sess-nav-focus', (_e, key) => { try { sessWin().focusKey(key); } catch {} });
+ipcMain.handle('sess-nav-folder', (_e, op) => { try { return sessWin().folderOp(op); } catch { return null; } });
+ipcMain.on('sess-nav-menu', (_e, key, x, y) => { try { if (typeof key === 'string' && Number.isFinite(x) && Number.isFinite(y)) sessWin().menuKey(key, Math.round(x), Math.round(y)); } catch {} });
+ipcMain.handle('open-report', (_e, s = {}) => {
+  try {
+    // 펫 클릭으로 열 때는 답변이 있어야 연다(없으면 펫이 '보고할 내용이 없어요'를 말함)
+    const file = sessionTranscriptFile(s.provider, s.sessionId, s.cwd);
+    if (!file) return { ok: false, error: 'notfound' };
+    const rep = s.provider === 'codex' ? report.codexReport(file) : report.claudeReport(file);
+    if (!rep.text) return { ok: false, error: 'empty' };
+    const r = sessWin().openWith({ report: s }); if (petMgr) petMgr.clearDim(); // 확인하러 왔으니 딤은 바로 걷는다
+    return r;
   } catch (err) { return { ok: false, error: String(err.message || err) }; }
 });
-// 보고 창 아래 '추가 명령' → 그 세션에 그대로 전달 (패널 메시지와 같은 경로: 소켓 주입 → relay 폴백)
-ipcMain.handle('report-send', async (_e, text) => {
-  if (!reportCtx) return { ok: false, error: '보낼 세션을 몰라요' };
-  try { return await sendToSession({ ...reportCtx, text }); } catch (err) { return { ok: false, error: String(err.message || err) }; }
+// 보고 탭 아래 '추가 명령' → 지금 고른 세션에 그대로 전달 (패널 메시지와 같은 경로: 소켓 주입 → relay 폴백)
+ipcMain.handle('report-send', async (_e, raw, files) => {
+  const ctx = sessWin().current();
+  if (!ctx) return { ok: false, error: '보낼 세션을 몰라요' };
+  const text = attach.joinAttach(raw, attach.cleanPaths(attachDir(), files)); // 첨부는 메시지 끝에 경로 목록으로
+  // 대상은 보내기 시작할 때 정한다(relay 폴백은 7~14초 — 그사이 다른 세션을 골라도 '보냄' 표시는 보낸 세션에)
+  try { const r = await sendToSession({ ...ctx, text }); if (r && r.ok) sessWin().markSent(ctx.key, text); return r; } catch (err) { return { ok: false, error: String(err.message || err) }; }
 });
-ipcMain.handle('report-close', () => { if (reportWin && !reportWin.isDestroyed()) reportWin.close(); return { ok: true }; });
-
-ipcMain.handle('close-form', () => { if (formWin && !formWin.isDestroyed()) formWin.close(); return { ok: true }; });
+// 이전 대화 더 불러오기: 화면에 보인 기록 턴 수(shown) 위로 10턴
+ipcMain.handle('report-more', (_e, shown) => {
+  const ctx = sessWin().current(); shown = Math.max(0, Math.floor(Number(shown) || 0));
+  if (!ctx) return { html: '', count: 0, more: false };
+  try {
+    const file = sessionTranscriptFile(ctx.provider, ctx.sessionId, ctx.cwd); if (!file) return { html: '', count: 0, more: false };
+    const r = report.readTurns(file, ctx.provider, shown + HISTORY_TURNS);
+    const older = r.turns.slice(0, Math.max(0, r.turns.length - shown));
+    return { html: report.renderTurnsHtml(older, attachDir()), count: older.length, more: r.more };
+  } catch { return { html: '', count: 0, more: false }; }
+});
+// 답변 책갈피 넣기·빼기 — 넣을 땐 그 턴의 요청·답변 글을 같이 저장(기록에서 못 찾아도 사본으로 보이게, 사용자 선택)
+ipcMain.handle('report-bookmark', (_e, ts, on, shown) => {
+  const ctx = sessWin().current(); ts = Number(ts);
+  if (!ctx || !Number.isFinite(ts) || ts <= 0) return { ok: false };
+  const N = sessNotes();
+  if (!on) { N.remove(ctx.key, ts); sessWin().notesChanged(); return { ok: true }; }
+  try {
+    const file = sessionTranscriptFile(ctx.provider, ctx.sessionId, ctx.cwd); if (!file) return { ok: false };
+    const want = Math.min(500, Math.max(HISTORY_TURNS, Math.floor(Number(shown) || 0) + 2));
+    const t = report.readTurns(file, ctx.provider, want).turns.find(x => x.tsMs === ts)
+      || (N.get(ctx.key, ts) && { tsMs: ts, ...N.get(ctx.key, ts) }); // 저장해 둔 사본을 다시 켬
+    if (!t) return { ok: false };
+    N.add(ctx.key, { tsMs: ts, prompt: t.prompt, text: t.text }); sessWin().notesChanged();
+    return { ok: true };
+  } catch { return { ok: false }; }
+});
+// 머리줄 책갈피 단추 → 그 세션 책갈피 목록 메뉴(단추 바로 아래). 고르면 그 턴으로
+ipcMain.on('sess-nav-bookmarks', (_e, rect) => {
+  try {
+    const ctx = sessWin().current(); if (!ctx || !petMgr || !rect) return;
+    const marks = sessNotes().marks(ctx.key); if (!marks.length) return;
+    const pt = sessWin().screenPoint(Number(rect.x) || 0, Number(rect.y) || 0); if (!pt) return;
+    const when = (ms) => { const d = new Date(ms), now = new Date(); const hm = d.toLocaleTimeString('ko-KR', { hour: '2-digit', minute: '2-digit' });
+      return d.toDateString() === now.toDateString() ? '오늘 ' + hm : d.toLocaleDateString('ko-KR', { month: 'long', day: 'numeric' }) + ' ' + hm; };
+    const items = [{ head: '책갈피 ' + marks.length }].concat(marks.map(b => ({ id: 'bm:' + b.ts, icon: 'bookmark', label: b.title, sub: when(b.ts) + (b.snippet ? ' · ' + b.snippet : '') })));
+    petMgr.popupMenu(items, pt.x, pt.y, { provider: ctx.provider, onPick: (id) => { const ts = Number(String(id).slice(3)); sessWin().gotoBookmark(ctx.key, ts); } });
+  } catch {}
+});
+ipcMain.on('sess-nav-memo-open', (_e, on) => { try { sessWin().setMemoOpen(on); } catch {} });
+ipcMain.on('sess-nav-memo-save', (_e, root, text) => { try { sessWin().saveMemo(root, text); } catch {} });
+ipcMain.on('sess-nav-copy', (_e, text) => { if (typeof text === 'string' && text.length <= 100000) require('electron').clipboard.writeText(text); });
+ipcMain.on('sess-nav-open-url', (_e, url) => { if (typeof url === 'string' && /^https?:\/\/\S+$/.test(url)) shell.openExternal(url); });
+// 첨부: 화면이 보낸 파일 내용을 앱 첨부 폴더에 복사 / 요청 칸의 첨부를 기본 앱으로 열기(첨부 폴더 안만)
+ipcMain.handle('attach-save', (_e, f) => { try { return attach.saveAttachment(attachDir(), f); } catch (err) { return { ok: false, error: String(err.message || err) }; } });
+ipcMain.handle('attach-open', (_e, p) => { const [f] = attach.cleanPaths(attachDir(), [p]); if (f) shell.openPath(f); return { ok: !!f }; });
+ipcMain.handle('report-close', () => { sessWin().close(); return { ok: true }; });
+ipcMain.on('report-typing', (e, on) => sessWin().setTyping(e.sender, on));
+ipcMain.handle('report-focus', () => { sessWin().focusCurrent(); return { ok: true }; }); // 입력 대기 중 → 그 세션 터미널 창 앞으로(펫 '창 앞으로'와 같은 경로)
+// 폼 화면의 닫기. 방금 보낸 뒤 자동으로 불린 것이면 다음 폼으로 넘어가고, 남은 폼이 없으면 창을 닫는다
+ipcMain.handle('close-form', (_e, opts) => { sessWin().closeFromForm(opts && typeof opts === 'object' ? { auto: !!opts.auto, id: String(opts.id || '') } : {}); return { ok: true }; });
 
 function formatAnswers(form, answers) {
   const lines = [
@@ -1847,9 +1948,12 @@ function formatAnswers(form, answers) {
     lines.push('');
   }
   // 폼 맨 끝 '추가 요청' 칸: 질문 외에 사용자가 더 시킨 일
-  if (answers && typeof answers.__extra === 'string' && answers.__extra.trim()) {
+  const extra = answers && typeof answers.__extra === 'string' ? answers.__extra.trim() : '';
+  const files = answers && Array.isArray(answers.__extraFiles) ? answers.__extraFiles : [];
+  if (extra || files.length) {
     lines.push('■ 추가 요청 (질문 외에 사용자가 더 시킨 일 — 위 결정과 함께 처리해주세요)');
-    lines.push('  → ' + answers.__extra.trim().replace(/\n/g, '\n    '));
+    if (extra) lines.push('  → ' + extra.replace(/\n/g, '\n    '));
+    if (files.length) lines.push('', attach.attachNote(files));
     lines.push('');
   }
   return lines.join('\n');
@@ -1925,14 +2029,29 @@ function resolvePeerName(cwd) {
   });
 }
 
+const formsSending = new Set(); // 전송 중인 폼 id — relay·헤드리스가 끝나기 전에 다시 보내 같은 답이 두 번 가지 않게
 ipcMain.handle('submit-form', async (_e, { id, answers, cancel }) => {
+  if (formsSending.has(id)) return { ok: false, error: '이 폼은 이미 보내는 중이에요' };
+  formsSending.add(id);
+  let r;
+  try { r = await submitForm(id, answers, cancel); }
+  finally { if (!r || !r.ok) formsSending.delete(id); } // 성공이면 form-done(relay·헤드리스는 끝날 때)이 지운다
+  return r;
+});
+async function submitForm(id, answers, cancel) {
+  const startedAt = Date.now();
   let form;
   try { form = JSON.parse(fs.readFileSync(formFile(id), 'utf8')); }
   catch (err) { return { ok: false, error: '폼 파일을 읽지 못했어요: ' + String(err.message || err) }; }
+  if (answers && typeof answers === 'object') answers.__extraFiles = attach.cleanPaths(attachDir(), answers.__extraFiles); // 추가 요청 칸 첨부
   const prompt = cancel ? formatCancel(form) : formatAnswers(form, answers);
   const doneAnswers = cancel ? { __cancelled: true } : answers; // done/으로 남길 기록
   const cwd = (form.cwd && fs.existsSync(form.cwd)) ? form.cwd : os.homedir(); // claude 실행 폴더 = 폼에 기록된 작업 폴더
-  const send = (ch, data) => { if (formWin && !formWin.isDestroyed()) formWin.webContents.send(ch, data); };
+  const send = (ch, data) => {
+    if (ch === 'form-done') formsSending.delete(id);
+    if (ch === 'form-done' && data && data.code === 0) sessWin().formSent(id, startedAt); // 이어서 닫기가 오면 다음 폼으로
+    const wc = sessWin().formContents(id); if (wc) wc.send(ch, data); // 그 폼을 아직 보고 있을 때만
+  };
 
   if (form.provider === 'codex') {
     try {
@@ -1951,8 +2070,11 @@ ipcMain.handle('submit-form', async (_e, { id, answers, cancel }) => {
       `SendMessage 도구로 '${name}' 세션에게, 아래 ===사이의 텍스트를 요약·변형 없이 그대로 보내라(===표시는 빼고). ` +
       `보낸 뒤 즉시 멈추고 다른 작업은 하지 마라.\n===\n${prompt}\n===`;
     let child;
-    try { child = spawn(CLAUDE_BIN, ['-p', '--no-session-persistence', '--output-format', 'text', '--', relay], { cwd, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    // 출력은 쓰지 않는다 → 'ignore'(파이프로 열고 안 읽으면 64KB에서 자식이 막혀 '전송 중'에 영원히 멈춤). 3분 넘으면 끊는다
+    try { child = spawn(CLAUDE_BIN, ['-p', '--no-session-persistence', '--output-format', 'text', '--', relay], { cwd, env: { ...process.env }, stdio: 'ignore' }); }
     catch (err) { return { ok: false, error: String(err.message || err) }; }
+    if (child.pid) { runPids.add(child.pid); child.once('close', () => runPids.delete(child.pid)); } // 앱이 띄운 중계 — 그 폴더에 펫이 하나 더 생기지 않게
+    killAfter(child, 180000);
     child.on('close', (code) => {
       if (code === 0) markFormDone(id, doneAnswers);
       send('form-done', { code, mode: 'relay', name });
@@ -1963,8 +2085,9 @@ ipcMain.handle('submit-form', async (_e, { id, answers, cancel }) => {
   const runHeadless = (sid, note) => {
     send('form-output', { step: note });
     let child;
-    try { child = spawn(CLAUDE_BIN, ['-p', '-r', sid, '--output-format', 'text', '--', prompt], { cwd, env: { ...process.env }, stdio: ['ignore', 'pipe', 'pipe'] }); }
+    try { child = spawn(CLAUDE_BIN, ['-p', '-r', sid, '--output-format', 'text', '--', prompt], { cwd, env: { ...process.env }, stdio: 'ignore' }); }
     catch (err) { return { ok: false, error: String(err.message || err) }; }
+    killAfter(child, 1800000); // 헤드리스는 턴 하나를 통째로 돈다 — 30분 상한
     child.on('close', (code) => { if (code === 0) markFormDone(id, doneAnswers); send('form-done', { code, mode: 'headless' }); });
     child.on('error', (err) => send('form-done', { code: -1, error: String(err.message || err) }));
     return { ok: true, mode: 'headless', sessionId: sid };
@@ -1984,7 +2107,7 @@ ipcMain.handle('submit-form', async (_e, { id, answers, cancel }) => {
   // 1순위(폴백): sessionName으로 크로스세션 relay(claude -p, 터미널 표시)
   if (form.sessionName) return runRelay(form.sessionName);
   // 2순위(폴백): sessionId로 헤드리스 resume (정확, 터미널 X)
-  if (form.sessionId) return runHeadless(form.sessionId, '세션이 꺼져 있어 백그라운드로 이어서 실행하는 중…');
+  if (form.sessionId) return runHeadless(resolveSid(form.sessionId), '세션이 꺼져 있어 백그라운드로 이어서 실행하는 중…'); // 파킹 전 폼이면 잡의 대화로(옛 대화를 갈라 이어 가지 않게)
   // 3순위(구버전 폼): cwd로 살아있는 세션 이름을 찾아 전달, 없으면 최신 트랜스크립트로 헤드리스
   send('form-output', { step: '살아있는 세션을 찾는 중…' });
   const name = await resolvePeerName(cwd);
@@ -1992,7 +2115,7 @@ ipcMain.handle('submit-form', async (_e, { id, answers, cancel }) => {
   const sessions = listSessionsForCwd(cwd);
   if (!sessions.length) return { ok: false, error: '이어갈 세션(살아있는 세션·트랜스크립트)을 찾지 못했어요' };
   return runHeadless(sessions[0].sessionId, '세션이 꺼져 있어 백그라운드로 이어서 실행하는 중…');
-});
+}
 
 // 패널 "메시지 보내기": tty 주입(iTerm/Terminal 전용) 대신 크로스세션 메시징으로 아무 세션에나 전달(Warp 포함)
 ipcMain.handle('send-to-session', (_e, args) => sendToSession(args));
@@ -2001,7 +2124,11 @@ async function sendToSession({ cwd, sessionId, text, provider }) {
   if (!text || !String(text).trim()) return { ok: false, error: '보낼 내용이 없어요' };
   // ⭐ 0순위: 소켓 직접 주입 (<1초). 펫이 넘긴 sessionId로 살아있는 pid 찾아 주입.
   if (sessionId && await injectBySessionId(sessionId, text)) return { ok: true, mode: 'socket' };
-  // 폴백: claude -p relay
+  // 폴백: claude -p relay — 대상을 cwd로만 고르므로, 같은 폴더에 세션이 여럿이면 엉뚱한 세션에 갈 수 있어 보내지 않는다
+  if (sessionId) {
+    let same = []; try { same = (await computeProcs()).filter(p => p.cwd === cwd); } catch {}
+    if (same.length > 1) return { ok: false, error: '이 세션에 바로 전달하지 못했어요 (같은 폴더에 세션이 여럿이라 다른 세션으로 보내지 않았어요)' };
+  }
   const name = await resolvePeerName(cwd);
   if (!name) return { ok: false, error: '살아있는 세션을 찾지 못했어요 (크로스세션 메시징 필요 · Claude Code v2.1.224+)' };
   const relay =
@@ -2011,6 +2138,7 @@ async function sendToSession({ cwd, sessionId, text, provider }) {
     let child;
     try { child = spawn(CLAUDE_BIN, ['-p', '--no-session-persistence', '--output-format', 'text', '--', relay], { cwd, env: { ...process.env }, stdio: ['ignore', 'ignore', 'ignore'] }); }
     catch (err) { return resolve({ ok: false, error: String(err.message || err) }); }
+    if (child.pid) { runPids.add(child.pid); child.once('close', () => runPids.delete(child.pid)); } // 앱이 띄운 중계 — 세션 펫으로 잡지 않게
     const timer = setTimeout(() => { try { child.kill(); } catch {} resolve({ ok: false, error: '전송 시간이 초과됐어요' }); }, 90000);
     child.on('close', (code) => { clearTimeout(timer); resolve(code === 0 ? { ok: true, name } : { ok: false, error: '전송 실패 (code ' + code + ')' }); });
     child.on('error', (err) => { clearTimeout(timer); resolve({ ok: false, error: String(err.message || err) }); });
@@ -2145,6 +2273,7 @@ app.whenReady().then(() => {
   upgradeHooksIfInstalled();
   try { codexHooks.refreshScript(); } catch {} // Codex 훅 스크립트도 최신으로(기존 세션도 다음 호출부터 새 규칙)
   initFormDefaultOnce();
+  try { attach.pruneOld(attachDir()); } catch {} // 30일 지난 첨부 정리
   // 자동 업데이트: 앱 시작 때 + 6시간마다 GitHub 최신 릴리스 확인 → 메인펫 알림 → 누르면 설치(사용자 결정)
   updater = createUpdater({ app, quit: (reason) => quitWith(reason || 'update-install'), onAvailable: (u) => {
     try { refreshTrayMenu(); } catch {}

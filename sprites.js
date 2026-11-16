@@ -122,6 +122,7 @@
     fall: (t) => chickFront({ eye: 'wide', wingDy: -3, legL: -1, legR: 1 }),
     land: (t, dt) => { const g = chickFront({}); if (dt < 0.5) FX.dust(g, dt, CW, CH, 6, 17); return g; },
     bye: (t) => chickFront({ eye: 'happy', wingDy: -3 + Math.floor(t * 8) % 2, ear: 1 }),
+    sleep: () => chickFront({ eye: 'closed', wingDy: 1 }), // 눈 감고 쉬는 정지 그림(세션 창 목록의 쉬는 세션)
   };
 
   // ── 어미 부엉 (메인펫) 30×34 — 아기보다 확실히 크고, 긴 귀깃·속눈썹·스카프·깃 줄 3 ──

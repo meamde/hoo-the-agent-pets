@@ -232,15 +232,9 @@ chatInput.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.isCom
 $('#chat-reset').addEventListener('click', () => { chatSessionId = null; localStorage.removeItem('chatSessionId:' + selectedProvider); if (selectedProvider === 'claude') localStorage.removeItem('chatSessionId'); chatLog.textContent = ''; chatLog.appendChild(el('div', 'empty', '새 대화를 시작해요')); });
 
 // ── 설정 ──
-$('#reset-image').addEventListener('click', async () => { try { await window.pet.deleteSavedImage(); } catch {} window.pet.settingsChanged('resetImage'); });
-$('#change-image').addEventListener('click', async () => { const url = await window.pet.pickImage(); if (url) say('새 모습 어때요? ✨'); });
 const sizeSlider = $('#size-slider'), sizeLabel = $('#size-label'); const size0 = Number(localStorage.getItem('petSize')) || 128;
 sizeSlider.value = size0; sizeLabel.textContent = size0 + 'px';
 sizeSlider.addEventListener('input', () => { sizeLabel.textContent = sizeSlider.value + 'px'; localStorage.setItem('petSize', sizeSlider.value); window.pet.settingsChanged('petSize'); });
-const flipCheck = $('#flip-check'); flipCheck.checked = localStorage.getItem('petFlip') === '1';
-flipCheck.addEventListener('change', () => { localStorage.setItem('petFlip', flipCheck.checked ? '1' : '0'); window.pet.settingsChanged('petFlip'); });
-const bgCheck = $('#bg-remove'); bgCheck.checked = localStorage.getItem('bgRemove') !== '0';
-bgCheck.addEventListener('change', () => { localStorage.setItem('bgRemove', bgCheck.checked ? '1' : '0'); window.pet.settingsChanged('bgRemove'); });
 const haloCheck = $('#alert-halo'); haloCheck.checked = localStorage.getItem('alertHalo') !== '0';
 haloCheck.addEventListener('change', () => { localStorage.setItem('alertHalo', haloCheck.checked ? '1' : '0'); window.pet.settingsChanged('alertHalo', haloCheck.checked); });
 const formDefCheck = $('#form-default');

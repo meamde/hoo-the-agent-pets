@@ -1,11 +1,11 @@
-/* Hoo — 메인펫(어미 부엉이) 창 렌더러. pet.js의 메인펫 부분(상태머신·드래그·말풍선·HP바·이미지) 이식.
+/* Hoo — 메인펫(어미 부엉이) 창 렌더러. pet.js의 메인펫 부분(상태머신·드래그·말풍선·HP바) 이식.
  * 창 크기는 펫 크기에 따라 메인에 요청(W=360, H=펫높이+130: 위쪽은 HP바·말풍선 자리). 클릭 → 패널 창 토글(메인). */
 const $ = (s) => document.querySelector(s);
-const petEl = $('#pet'), spriteEl = $('#sprite'), dotEl = $('#dot-sprite'), bubbleEl = $('#bubble'), zzzEl = $('#zzz');
+const petEl = $('#pet'), dotEl = $('#dot-sprite'), bubbleEl = $('#bubble'), zzzEl = $('#zzz');
 let mainDot = null;
 let wa = { x: 0, y: 0, width: 1440, height: 900 };
 const WIN_W = 360, TOP_PAD = 150; // 위쪽 여유: HP바 + 말풍선 최대 3줄(15px)
-const S = { size: Number(localStorage.getItem('petSize')) || 128, flip: localStorage.getItem('petFlip') === '1', bgRemove: localStorage.getItem('bgRemove') !== '0',
+const S = { size: Number(localStorage.getItem('petSize')) || 128,
   ax: 100, ay: 0, vy: 0, dir: 1, state: 'idle', targetX: null, stateUntil: 0, working: false, procBusy: false, panelOpen: false };
 const WALK_SPEED = 1.6, GRAVITY = 1.1;
 function petH() { return mainDot ? DotSprites.MOTHER_SIZE[1] * mainDot.scale : S.size; }
@@ -36,8 +36,7 @@ function pickNextBehavior() {
 }
 let lastMoveAt = 0;
 function render(force) {
-  const flip = (S.dir === 1) !== S.flip ? 1 : -1;
-  spriteEl.parentElement.style.transform = `scaleX(${flip})`;
+  dotEl.parentElement.style.transform = `scaleX(${S.dir === 1 ? 1 : -1})`;
   const wx = Math.round(S.ax - (WIN_W - S.size) / 2), wy = Math.round(S.ay - TOP_PAD);
   if (!lastWin || lastWin.x !== wx || lastWin.y !== wy) {
     const now = performance.now();
@@ -96,11 +95,6 @@ petEl.addEventListener('contextmenu', (e) => { // 우클릭: 명령·잡담·사
   const next = localStorage.getItem('selectedProvider') === 'codex' ? 'claude' : 'codex';
   localStorage.setItem('selectedProvider', next); window.pet.settingsChanged('selectedProvider'); refreshUsage(false);
   say(next === 'codex' ? 'Codex로 전환 🟣' : 'Claude로 전환 🟠', 1500);
-});
-petEl.addEventListener('dragover', (e) => e.preventDefault());
-petEl.addEventListener('drop', (e) => {
-  e.preventDefault(); const file = e.dataTransfer.files[0]; if (!file || !file.type.startsWith('image/')) return;
-  const reader = new FileReader(); reader.onload = async () => { await window.pet.saveImage(reader.result); loadSprite(reader.result); say('새 모습 어때요? ✨'); }; reader.readAsDataURL(file);
 });
 
 // ── 말풍선 ──
@@ -188,41 +182,14 @@ function chargeUp(kinds, labels) {
 }
 window.chargeUp = chargeUp; // 테스트·스크린샷용
 
-// ── 이미지 (pet-window.js와 같은 배경제거·트림) ──
-function processImage(dataUrl) {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      try {
-        const MAX = 512, scale = Math.min(1, MAX / Math.max(img.width, img.height)), w = Math.max(1, Math.round(img.width * scale)), h = Math.max(1, Math.round(img.height * scale));
-        const cv = document.createElement('canvas'); cv.width = w; cv.height = h; const cx = cv.getContext('2d', { willReadFrequently: true }); cx.drawImage(img, 0, 0, w, h);
-        const im = cx.getImageData(0, 0, w, h), d = im.data;
-        if (S.bgRemove) {
-          const corners = [[0, 0], [w - 1, 0], [0, h - 1], [w - 1, h - 1]].map(([x, y]) => { const i = (y * w + x) * 4; return [d[i], d[i + 1], d[i + 2], d[i + 3]]; });
-          const oc = corners.filter(c => c[3] > 200);
-          if (oc.length >= 3) { const bg = oc[0], tol = 42; const near = (i) => Math.abs(d[i] - bg[0]) + Math.abs(d[i + 1] - bg[1]) + Math.abs(d[i + 2] - bg[2]) < tol * 3; const seen = new Uint8Array(w * h), st = [0, w - 1, (h - 1) * w, h * w - 1];
-            while (st.length) { const p = st.pop(); if (seen[p]) continue; seen[p] = 1; const i = p * 4; if (!near(i)) continue; d[i + 3] = 0; const x = p % w, y = (p / w) | 0; if (x > 0) st.push(p - 1); if (x < w - 1) st.push(p + 1); if (y > 0) st.push(p - w); if (y < h - 1) st.push(p + w); } }
-        }
-        let minX = w, minY = h, maxX = -1, maxY = -1;
-        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (d[(y * w + x) * 4 + 3] > 8) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y; }
-        if (maxX < 0) { resolve({ url: dataUrl }); return; }
-        cx.putImageData(im, 0, 0); const tw = maxX - minX + 1, th = maxY - minY + 1; const out = document.createElement('canvas'); out.width = tw; out.height = th; out.getContext('2d').drawImage(cv, minX, minY, tw, th, 0, 0, tw, th);
-        resolve({ url: out.toDataURL('image/png') });
-      } catch { resolve({ url: dataUrl }); }
-    };
-    img.onerror = () => resolve({ url: dataUrl }); img.src = dataUrl;
-  });
-}
-async function loadSprite(dataUrl) { spriteEl.src = (await processImage(dataUrl)).url; if (mainDot) { mainDot.destroy(); mainDot = null; } dotEl.hidden = true; spriteEl.hidden = false; applySize(); }
-function useMainDot() { spriteEl.hidden = true; dotEl.hidden = false; if (!mainDot) mainDot = new DotSprites.DotSprite(dotEl, 'mother', 'claude', S.size / 32); mainDot.setState((petEl.className.match(/anim-(\w+)/) || [])[1] || 'idle'); applySize(); }
-async function initSprite() { const saved = await window.pet.getSavedImage(); if (saved) await loadSprite(saved); else useMainDot(); }
-window.pet.onImageChanged((url) => loadSprite(url));
+// ── 모습: 도트 어미 부엉이 (커스텀 이미지 기능은 2026-11 사용자 요청으로 제거) ──
+function useMainDot() { if (!mainDot) mainDot = new DotSprites.DotSprite(dotEl, 'mother', 'claude', S.size / 32); mainDot.setState((petEl.className.match(/anim-(\w+)/) || [])[1] || 'idle'); applySize(); }
 
 // ── 메인에서 오는 이벤트 ──
 window.pet.onPetEvent(async (ev) => {
   if (ev.type === 'init') {
     wa = ev.wa; S.ax = clampX(wa.x + Math.random() * (wa.width - S.size));
-    await initSprite(); S.ay = ground(); applySize(); render();
+    useMainDot(); S.ay = ground(); applySize(); render();
     started = true; S.stateUntil = performance.now() + 10000 + Math.random() * 50000; wakeLoop();
     // 사용량 확인(2026-10): 세션이 일하는 동안엔 5분마다(사용량은 일할 때만 오른다), 다 쉬면 30분마다.
     // 그리고 초기화 시각 직후(+45초)에 한 번 더 → 초기화 연출이 정기 확인을 기다리지 않고 바로 뜬다. 패널 사용량 탭을 열면 즉시
@@ -241,9 +208,7 @@ window.pet.onPetEvent(async (ev) => {
   else if (ev.type === 'charge-preview') { chargeUp(['session'], document.querySelectorAll('#hpbars .hplbl')); } // 연출 미리보기(패널·SIGUSR2)
   else if (ev.type === 'power') setPowerPaused(ev.paused);
   else if (ev.type === 'settings') {
-    S.size = Number(localStorage.getItem('petSize')) || 128; S.flip = localStorage.getItem('petFlip') === '1'; S.bgRemove = localStorage.getItem('bgRemove') !== '0';
-    if (ev.key === 'bgRemove') { const saved = await window.pet.getSavedImage(); if (saved) loadSprite(saved); }
-    if (ev.key === 'resetImage') { useMainDot(); say('기본 모습으로 🐾', 1500); }
+    S.size = Number(localStorage.getItem('petSize')) || 128;
     if (ev.key === 'selectedProvider') refreshUsage(false);
     if (ev.key === 'usage') refreshUsage(true);
     applySize();

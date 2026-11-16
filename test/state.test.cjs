@@ -21,6 +21,26 @@ test('훅이 없거나 오래되면 등록 파일 busy = 작업 중', () => {
 test('대기열 프롬프트로 훅 working이 고착돼도 트랜스크립트가 stale이면 쉬는 중 (기존 규칙 유지)', () => {
   assert.equal(S({ hookState: 'working', hookAge: 5, tstale: true, reg: { status: 'busy' } }, t0(), NOW), 'idle');
 });
+test('실측 재현: 중간에 멈춘 세션(Stop 훅 없음) — 훅 working이 최근이어도 그 뒤 멈춤 기록·등록 파일 idle이면 쉬는 중', () => {
+  const hookTs = 1000000;
+  assert.equal(S({ hookState: 'working', hookAge: 5, hookTs, interruptedAt: hookTs + 2000 }, t0(), NOW), 'idle');
+  assert.equal(S({ hookState: 'working', hookAge: 5, hookTs, reg: { status: 'idle', statusAt: hookTs + 2200 } }, t0(), NOW), 'idle');
+  // 훅이 더 나중이면(다시 일을 시작함) 훅을 따른다
+  assert.equal(S({ hookState: 'working', hookAge: 5, hookTs, interruptedAt: hookTs - 5000, reg: { status: 'idle', statusAt: hookTs - 3000 } }, t0(), NOW), 'working');
+});
+test("실측 재현: 등록 파일 'shell'(턴 끝, 백그라운드 셸만 도는 중)은 쉬는 중", () => {
+  const hookTs = 1000000;
+  assert.equal(S({ hookState: 'working', hookAge: 5, hookTs, reg: { status: 'shell', statusAt: hookTs + 2000 } }, t0(), NOW), 'idle');
+  assert.equal(S({ reg: { status: 'shell', statusAt: hookTs } }, t0(), NOW), 'idle');
+  assert.equal(S({ hookState: 'working', hookAge: 5, hookTs, reg: { status: 'shell', statusAt: hookTs - 3000 } }, t0(), NOW), 'working');
+});
+test('등록 파일 waiting(권한 대기 등)은 입력 필요, 훅보다 나중의 등록 파일 busy/waiting을 따른다', () => {
+  const hookTs = 1000000;
+  assert.equal(S({ reg: { status: 'waiting', statusAt: hookTs } }, t0(), NOW), 'waiting');
+  assert.equal(S({ hookState: 'waiting', hookAge: 5, hookTs, reg: { status: 'busy', statusAt: hookTs + 3000 } }, t0(), NOW), 'working');
+  assert.equal(S({ hookState: 'working', hookAge: 5, hookTs, reg: { status: 'waiting', statusAt: hookTs + 3000 } }, t0(), NOW), 'waiting');
+  assert.equal(S({ hookState: 'waiting', hookAge: 5, hookTs, reg: { status: 'busy', statusAt: hookTs - 3000 } }, t0(), NOW), 'waiting');
+});
 test('아무 신호도 없으면 CPU 폴백', () => {
   const t = t0();
   assert.equal(S({ cpusec: 10.5 }, t, NOW), 'working');
