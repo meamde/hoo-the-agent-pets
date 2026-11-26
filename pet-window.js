@@ -176,6 +176,9 @@ class SessionPet {
     const report = (quiet) => window.pet.formModeOn({ provider: this.provider, sessionId: this.sessionId, cwd: this.cwd }).then(on => { if (on) this.openReport(quiet); }).catch(() => {});
     // 완료 알림 클릭 = 확인 처리 + 최종 보고 창
     if (this.sticky === 'done') { report(false); this.goIdle(); return; }
+    // 입력 대기(권한 승인·질문)는 클릭으로 끄지 않는다 — 세션이 실제로 다시 움직이거나(승인·거절) 끝날 때만 꺼진다(2026-11 실측:
+    // 더블클릭의 첫 클릭이 알림을 지워, 승인 전까지 펫이 조용했다). 한 번 클릭 = 터미널 창 앞으로(더블클릭과 겹치지 않게 잠깐 기다림)
+    if (this.sticky === 'wait') { clearTimeout(this._clickTimer); this._clickTimer = setTimeout(() => this.focusWindow(), 280); return; }
     if (this.sticky) { this.goIdle(); return; }
     // 그 밖의 한 번 클릭(쉬는 중·작업 중, 2026-10 사용자 요청) = 보고할 답변이 있으면 세션 창. 없으면 조용히 넘어간다.
     // 더블클릭(터미널 창 앞으로)과 겹치지 않게 잠깐 기다렸다가 연다
@@ -235,7 +238,7 @@ window.pet.onPetEvent((ev) => {
   if (ev.type === 'action') { // 패널 홈 카드 버튼
     if (ev.action === 'open') { if (spet.pendingForm || spet.sticky) spet.onClick(); else spet.openReport(); }
     else if (ev.action === 'report') { spet.openReport(); if (spet.sticky === 'done') spet.goIdle(); }
-    else if (ev.action === 'focus') { spet.focusWindow(); if (spet.sticky === 'wait') spet.goIdle(); }
+    else if (ev.action === 'focus') spet.focusWindow(); // 입력 대기 알림은 끄지 않는다(세션이 움직이면 꺼짐)
     else if (ev.action === 'ack') { if (spet.sticky === 'done') spet.goIdle(); } // 세션 창에서 보고를 봄
     else if (ev.action === 'menu' && Number.isFinite(ev.x) && Number.isFinite(ev.y)) spet.openMenu(ev.x, ev.y); // 세션 창 목록 우클릭
     return;

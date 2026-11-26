@@ -104,11 +104,46 @@
   #memoqh[hidden] { display: none; }
   #memoquick { display: flex; flex-direction: column; gap: 6px; }
   .qrow { display: flex; align-items: center; gap: 4px; height: 34px; padding: 0 5px 0 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
-  .qv { flex: 1; min-width: 0; font: 12px ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .qv { flex: 1; min-width: 0; cursor: copy; font: 12px ui-monospace, Menlo, monospace; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .qb { width: 26px; height: 26px; flex: none; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; display: flex; align-items: center; justify-content: center; }
   .qb:hover { background: var(--hover); color: var(--ink); }
   .qb.done { color: var(--s-done); }
-  #memo .hint { font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+  .qrow.done { border-color: var(--s-done); }
+  .qn { flex: none; font-size: 11px; color: var(--muted); padding: 0 2px; }
+  #memolist { display: flex; flex-direction: column; gap: 6px; }
+  #memolist[hidden] { display: none; }
+  /* 누른 메모는 그 자리에서 펼쳐 편집(2026-11 사용자 요청 — 맨 아래 고정 편집칸이 불편) */
+  .mrow.open { flex-direction: column; align-items: stretch; gap: 8px; padding: 8px 8px 10px 12px; cursor: default; }
+  .mrow.hasq { flex-direction: column; align-items: stretch; gap: 6px; padding: 6px 6px 8px 12px; }
+  .mrow .mtop { display: flex; align-items: center; gap: 6px; }
+  .mrow .mquick { display: flex; flex-direction: column; gap: 4px; }
+  .mrow .mquick .qrow { height: 30px; background: var(--side); }
+  .mrow.open .mhead { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+  .mrow.open #memotext { height: 180px; }
+  .mrow.open .mhead.ask { cursor: default; }
+  #memofree[hidden] { display: none; }
+  #memoempty { height: 38px; border: 1px dashed var(--line2); border-radius: 10px; background: none; color: var(--muted); font: inherit; font-size: 13px; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+  #memoempty:hover { color: var(--ink); border-color: var(--accent); }
+  #memoempty[hidden] { display: none; }
+  #memoed { display: flex; flex-direction: column; gap: 8px; }
+  .mrow { display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 6px 6px 6px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); cursor: pointer; }
+  .mrow:hover { border-color: var(--line2); }
+  .mrow .mt { flex: 1; min-width: 0; }
+  .mrow .mt b, .mrow .mt span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mrow .mt b { font-size: 13px; font-weight: 600; }
+  .mrow .mt b.none { color: var(--muted); font-weight: 400; }
+  .mrow .mt span { font-size: 12px; color: var(--muted); }
+  .mrow .mdel { width: 26px; height: 26px; flex: none; border: 0; border-radius: 6px; background: none; color: var(--muted); cursor: pointer; display: flex; align-items: center; justify-content: center; opacity: .7; }
+  .mrow .mdel:hover { background: var(--hover); color: var(--bad, #b3261e); opacity: 1; }
+  .mrow.ask { cursor: default; border-color: var(--bad, #b3261e); }
+  .mrow.ask .mt b { font-weight: 600; }
+  .mrow .mbtn { height: 26px; padding: 0 9px; flex: none; border: 1px solid var(--line2); border-radius: 7px; background: var(--bg); color: var(--ink); font: inherit; font-size: 12px; cursor: pointer; }
+  .mrow .mbtn.del { border-color: var(--bad, #b3261e); background: var(--bad, #b3261e); color: #fff; }
+  #memohelp { font-size: 12px; color: var(--muted); line-height: 1.55; padding: 8px 10px; border: 1px solid var(--line); border-radius: 9px; background: var(--bg); }
+  #memohelp[hidden] { display: none; }
+  #memohelp ul { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 3px; }
+  #memohelp code { font: 11px ui-monospace, Menlo, monospace; padding: 0 3px; border-radius: 4px; background: var(--hover); color: var(--ink); }
+  #memo .mx.on { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -123,13 +158,24 @@
   <button class="ib" id="focus" type="button" aria-label="터미널 창 앞으로" title="터미널 창 앞으로" hidden><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M5 7l5 5-5 5"/><path d="M12 17h7"/></svg></button>
 </div>
 <aside id="memo" aria-label="세션 메모" hidden>
-  <div class="mh"><b>세션 메모</b><small id="memostate"></small><button class="mx" id="memoclose" type="button" aria-label="메모 닫기" title="닫기"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+  <div class="mh"><b>세션 메모</b><small id="memostate"></small><button class="mx" id="memohelpbtn" type="button" aria-label="메모 안내" title="안내" aria-expanded="false"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.6 9.3a2.5 2.5 0 0 1 4.8.9c0 1.7-2.4 2.2-2.4 3.6M12 17h.01"/></svg></button><button class="mx" id="memonew" type="button" aria-label="새 메모" title="새 메모"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button><button class="mx" id="memoclose" type="button" aria-label="메모 닫기" title="닫기"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
   <div id="memowhere"></div>
+  <div id="memohelp" hidden>
+    <ul>
+      <li>같은 작업 폴더의 세션은 메모를 함께 봐요.</li>
+      <li>메모를 누르면 그 자리에서 펼쳐 고쳐요.</li>
+      <li>보고 화면에서 글을 골라 우클릭 → 새 메모로 추가.</li>
+      <li>주소·<code>`글`</code>·<code>실행:</code>·<code>$ </code> 명령·<code>```</code> 코드 블록은 빠른 복사 줄로 떠요. 누르면 바로 복사.</li>
+    </ul>
+  </div>
+  <div id="memolist" role="list" aria-label="메모 목록"></div>
+  <button id="memoempty" type="button" hidden><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>새 메모</button>
+  <div id="memofree"><div id="memoed">
   <label for="memotext" style="position:absolute;width:1px;height:1px;overflow:hidden">메모 내용</label>
   <textarea id="memotext" spellcheck="false" placeholder="실행할 주소·명령 등을 적어 두세요&#10;예) 실행: npm run dev&#10;https://localhost:5173"></textarea>
   <div id="memoqh">빠른 복사</div>
   <div id="memoquick"></div>
-  <div class="hint">같은 작업 폴더의 세션이면 모두 이 메모를 봐요. 주소·`백틱` 안 글·'실행:'·'$ ' 뒤 명령은 위에 복사 단추가 생겨요.</div>
+  </div></div>
 </aside>
 <script src="sprites.js"></script>
 <script src="session-nav.js"></script>

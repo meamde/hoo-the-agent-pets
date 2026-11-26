@@ -9,6 +9,7 @@ const codexHooks = require('./lib/codex-hooks');
 const { createUpdater } = require('./lib/updater');
 const report = require('./lib/report');
 const attach = require('./lib/attach');
+const bang = require('./lib/bang');
 const { codeBlock, HL_CSS, COPY_JS } = require('./lib/highlight');
 const { ATTACH_CSS, ATTACH_JS } = require('./lib/attach');
 let updater = null;
@@ -120,6 +121,8 @@ const HOOK_EVENTS = {
   Notification: 'waiting',
   SessionStart: 'idle',
   SessionEnd: 'ended',
+  PreCompact: 'working',  // 대화 압축 시작 — task '대화 압축 중'
+  PostCompact: 'working', // 압축 끝 — 압축 전 상태로 되돌림(쉬는 중 압축이면 idle, 스크립트가 처리)
 };
 
 const HELPER_SRC = `#!/usr/bin/env python3
@@ -225,6 +228,18 @@ else:
     # (안 그러면 이 훅이 멈춤 기록보다 늦게 찍혀 '작업 중'에 고착될 수 있다)
     if ev == "PostToolUseFailure" and data.get("is_interrupt"):
         sys.exit(0)
+    # 대화 압축(2026-11 실측: 쉬는 중 압축에 등록 파일이 busy가 돼 '작업 중'→'작업 완료!'로 보였다).
+    # PreCompact는 압축 전 상태를 적어 두고 '대화 압축 중'으로, PostCompact는 그 상태로 되돌린다.
+    compact_extra = {}
+    if ev == "PreCompact":
+        compact_extra = {"before": "working" if prior in ("working", "waiting") else "idle"}
+        if prev.get("task"):
+            compact_extra["beforeTask"] = prev.get("task")
+            compact_extra["beforeKind"] = prev.get("taskKind")
+    if ev == "PostCompact":
+        if prev.get("event") != "PreCompact":
+            sys.exit(0)
+        state = prev.get("before") or "idle"
 
     ntype = ""
     if state == "waiting":
@@ -245,7 +260,12 @@ else:
 
     task = None
     kind = None  # "prompt"=사용자가 넘긴 프롬프트, "tool"=진행 중 작업. 렌더러가 아이콘을 다르게 표시
-    if state == "working":
+    if ev == "PreCompact":
+        task, kind = "대화 압축 중", "compact"
+    elif ev == "PostCompact":
+        if state == "working":
+            task, kind = prev.get("beforeTask"), prev.get("beforeKind")
+    elif state == "working":
         task = task_label()
         if task:
             kind = "prompt" if ev == "UserPromptSubmit" else "tool"
@@ -258,6 +278,7 @@ else:
     out = {"state": state, "cwd": cwd, "session_id": sid, "ts": time.time(), "event": ev}
     if ntype:
         out["ntype"] = ntype  # 진단용: 어떤 알림이 waiting을 만들었는지
+    out.update({k: v for k, v in compact_extra.items() if v})
     if task:
         out["task"] = task
         if kind:
@@ -435,7 +456,7 @@ function readHookStatus(sessionId) {
   if (!sessionId) return null;
   try {
     const j = JSON.parse(fs.readFileSync(path.join(STATUS_DIR(), sessionId + '.json'), 'utf8'));
-    return { state: j.state, ageSec: (Date.now() - j.ts * 1000) / 1000, task: j.task || null, taskKind: j.taskKind || null };
+    return { state: j.state, ageSec: (Date.now() - j.ts * 1000) / 1000, task: j.task || null, taskKind: j.taskKind || null, event: j.event || null, ntype: j.ntype || null };
   } catch {
     return null;
   }
@@ -460,6 +481,7 @@ function readHookStatusByCwd() {
         ageSec: (Date.now() - j.ts * 1000) / 1000,
         task: j.task || null,
         taskKind: j.taskKind || null,
+        event: j.event || null, ntype: j.ntype || null,
         ts: j.ts || 0,
       });
     } catch {}
@@ -519,7 +541,8 @@ function execFileP(cmd, args, strict = false) {
 // 실측(2026-09, Claude Code 데몬 도입 후): `claude daemon run …`, `claude bg-pty-host --bg-pty-host /tmp/cc-daemon-<uid>/<id>/spare/….pty.sock`,
 // `claude bg-spare --bg-spare …claim.sock`, `ClaudeCode.app/Contents/MacOS/claude --bg-pty-host …`가 실행 파일 이름이 'claude'라
 // 기존 필터를 통과했고, cwd가 `/private/tmp/cc-daemon-…/spare`여서 "spare"라는 이름의 펫이 여러 마리 떴다.
-const INTERNAL_CLAUDE_ARGS = /(^|\s)(daemon|bg-pty-host|bg-spare)(\s|$)|--bg-(pty-host|spare)(\s|$)|--spawned-by(\s|$)/;
+// --chrome-native-host = Chrome 확장(Claude in Chrome)이 띄우는 연결 도우미(작업 폴더 ~/.claude/chrome) — 세션 아님(2026-11 실측: 'chrome' 펫)
+const INTERNAL_CLAUDE_ARGS = /(^|\s)(daemon|bg-pty-host|bg-spare)(\s|$)|--bg-(pty-host|spare)(\s|$)|--spawned-by(\s|$)|--chrome-native-host(\s|$)/;
 // 세션이 아닌 하위 명령(첫 인자만 본다 → `claude -p "agents 정리"` 같은 프롬프트 단어는 오탐 안 함).
 // 실측(2026-09): `claude agents`(에이전트 목록 화면)가 "personal-git" 펫으로 떴다.
 const NON_SESSION_SUBCOMMANDS = /^(agents|mcp|config|doctor|update|upgrade|install|plugin|plugins|setup-token|auth|migrate-installer|completion)(\s|$)/;
@@ -528,6 +551,7 @@ function isInternalClaudeHelper(command, cwd) {
   if (INTERNAL_CLAUDE_ARGS.test(rest)) return true;
   if (NON_SESSION_SUBCOMMANDS.test(rest)) return true;
   if (cwd && /^(\/private)?\/tmp\/cc-daemon-/.test(cwd)) return true;
+  if (cwd && /\/\.claude\/chrome\/?$/.test(cwd)) return true;
   return false;
 }
 
@@ -825,6 +849,7 @@ function annotateProcs(procs) {
       p.hookTs = hs && isFinite(hs.ageSec) ? Date.now() - hs.ageSec * 1000 : 0;
       p.hookTask = hs ? hs.task : null;
       p.hookTaskKind = hs ? hs.taskKind : null;
+      p.hookEvent = hs ? [hs.event, hs.ntype].filter(Boolean).join('/') || null : null; // 진단 기록용(state-transitions.log)
     });
   }
   // 판독 캐시 정리: 10분 넘게 안 본 파일은 버린다
@@ -906,6 +931,7 @@ ipcMain.handle('interrupt-session', async (_e, { provider, sessionId, pid }) => 
   } catch (err) { return { ok: false, error: err.message }; }
 });
 ipcMain.handle('focus-agent-session', async (_e, { provider, sessionId }) => {
+  if (petMgr) petMgr.clearDim();
   if (provider !== 'codex' || !/^[a-f0-9-]{36}$/i.test(sessionId || '')) return { ok: false };
   // Desktop registers codex:// deep links; use exact thread ID, never a cwd title guess.
   try { await require('electron').shell.openExternal('codex://threads/' + sessionId); return { ok: true }; }
@@ -1195,6 +1221,21 @@ on run argv
           end if
         end try
       end repeat
+      -- macOS 창 탭(여러 창을 탭으로 묶기): 뒤쪽 탭의 창은 windows 목록에 안 나온다 → 각 창의 탭 막대(tab group)에서
+      -- 제목이 맞는 탭 단추를 눌러 전환한다(2026-11 실측: IntelliJ 프로젝트 창을 탭으로 묶자 앱만 앞으로 오고 프로젝트가 안 바뀜)
+      repeat with w in windows
+        try
+          repeat with tg in (tab groups of w)
+            repeat with b in (radio buttons of tg)
+              if (name of b) contains needle then
+                perform action "AXPress" of b
+                perform action "AXRaise" of w
+                return "ok"
+              end if
+            end repeat
+          end repeat
+        end try
+      end repeat
     end tell
   end tell
   return "notfound"
@@ -1209,6 +1250,8 @@ function requestAccessibility() {
   try { shell.openExternal('x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility'); } catch {}
 }
 ipcMain.handle('focus-session', async (_e, { pid, tty, cwd }) => {
+  // 터미널로 확인하러 가면 스포트라이트 딤을 걷는다(그 뒤 새로 생긴 알림만 다시 22초를 셈) — 입력 대기 알림은 클릭으로 안 꺼지므로 딤이라도 걷힌다
+  if (petMgr) petMgr.clearDim();
   const host = await findHostApp(pid);
   const dev = tty ? (tty.startsWith('/dev/') ? tty : '/dev/' + tty) : null;
 
@@ -1610,6 +1653,14 @@ function renderFormHtml(form, ctx) {
   #sendmsg{flex:none;max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   @keyframes slide{0%{left:-35%}100%{left:100%}}
   #sendstate[hidden]{display:none}
+  /* 고른 글 우클릭 메뉴(보고 화면과 같은 모양) */
+  #ctx{position:fixed;z-index:40;min-width:168px;padding:5px;border:1px solid var(--line2);border-radius:10px;background:var(--panel);box-shadow:0 6px 18px rgba(0,0,0,.14),0 1px 3px rgba(0,0,0,.08);display:flex;flex-direction:column}
+  #ctx[hidden]{display:none}
+  #ctx button{display:flex;align-items:center;gap:8px;height:32px;padding:0 10px;border:0;border-radius:7px;background:none;color:var(--ink);font:inherit;font-size:13px;text-align:left;cursor:pointer}
+  #ctx button:hover,#ctx button:focus-visible{background:var(--panel2);outline:none}
+  #ctx button svg{color:var(--muted);flex:none}
+  #ctxmsg{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:41;padding:7px 14px;border-radius:16px;background:var(--btn);color:var(--btn-ink);font-size:12.5px;pointer-events:none}
+  #ctxmsg[hidden]{display:none}
   ${HL_CSS}
 ${ATTACH_CSS}
 </style></head>
@@ -1624,6 +1675,8 @@ ${ATTACH_CSS}
       <div class="atts" id="atts" hidden></div>
     </section>
   </main>
+  <div id="ctx" role="menu" aria-label="고른 글" hidden><button type="button" role="menuitem" data-act="copy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/></svg>복사</button><button type="button" role="menuitem" data-act="memo"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v12l-4 4H5z"/><path d="M12 8v6M9 11h6"/></svg>새 메모로 추가</button></div>
+  <div id="ctxmsg" role="status" hidden></div>
   <footer><div class="wrap">
     <div id="sendstate" hidden><div class="pbar"><i></i></div><span id="sendmsg"></span></div>
     <button id="cancelwork">작업 취소</button>
@@ -1635,6 +1688,37 @@ ${ATTACH_CSS}
 ${COPY_JS}
 ${ATTACH_JS}
   const CTX = ${JSON.stringify(ctx || {}).replace(/</g, '\\u003c')};
+  // 고른 글 우클릭 → 복사 · 새 메모로 추가(2026-11 사용자 요청: 보고 화면처럼 폼에서도). 입력칸 안에서 고른 글도 됨.
+  // 코드 블록(pre) 안에서 고른 글은 메모에 펜스로 감싸 넣는다(메모에서 블록 통째로 빠른 복사)
+  (() => {
+    const ctx = document.getElementById('ctx'), msg = document.getElementById('ctxmsg'), FENCE = String.fromCharCode(96).repeat(3);
+    let ctxText = '', ctxCode = false, msgT = null;
+    const hide = () => { ctx.hidden = true; ctxText = ''; };
+    const brief = (t) => { msg.textContent = t; msg.hidden = false; clearTimeout(msgT); msgT = setTimeout(() => { msg.hidden = true; }, 1600); };
+    document.addEventListener('contextmenu', (e) => {
+      const f = e.target && e.target.closest && e.target.closest('textarea, input');
+      let text = '', code = false;
+      if (f && typeof f.selectionStart === 'number' && f.selectionEnd > f.selectionStart) text = f.value.slice(f.selectionStart, f.selectionEnd);
+      else {
+        const s = window.getSelection(); text = s ? s.toString() : '';
+        if (text.trim() && s.rangeCount) { const a = s.getRangeAt(0).commonAncestorContainer; code = !!(a.nodeType === 1 ? a : a.parentElement).closest('pre'); }
+      }
+      if (!text.trim()) { hide(); return; }
+      e.preventDefault(); ctxText = text; ctxCode = code; ctx.hidden = false;
+      const w = ctx.offsetWidth, h = ctx.offsetHeight;
+      ctx.style.left = Math.max(4, Math.min(e.clientX, innerWidth - w - 4)) + 'px'; ctx.style.top = Math.max(4, Math.min(e.clientY, innerHeight - h - 4)) + 'px';
+    });
+    ctx.addEventListener('mousedown', (e) => e.preventDefault()); // 누를 때 선택이 풀리지 않게
+    ctx.addEventListener('click', async (e) => {
+      const b = e.target.closest('button'); if (!b) return; const text = ctxText, code = ctxCode; hide(); if (!text) return;
+      if (b.dataset.act === 'copy') { window.sessionForm.copy(text); brief('복사했어요'); return; }
+      let r = null; try { r = await window.sessionForm.addMemo(code ? FENCE + '\\n' + text.replace(/\\n+$/, '') + '\\n' + FENCE : text); } catch (err) {}
+      brief(r && r.ok ? '새 메모로 넣었어요' : '메모에 넣지 못했어요');
+    });
+    document.addEventListener('mousedown', (e) => { if (!ctx.hidden && !ctx.contains(e.target)) hide(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !ctx.hidden) { e.stopImmediatePropagation(); hide(); } }, true);
+    window.addEventListener('blur', hide); window.addEventListener('scroll', hide, { passive: true });
+  })();
   const DKEY = 'sform-draft:' + (CTX.id || 'form');
   // 추가 요청 칸 첨부: 칸에 ⌘V, 창 어디든 끌어다 놓기 → 추가 요청 카드로 스크롤
   const exCard = document.querySelector('.extra-card');
@@ -1797,21 +1881,34 @@ function sessionTranscriptFile(provider, sessionId, cwd) {
 }
 // 보고 HTML 파일. 아직 답변이 없거나 기록을 못 찾으면 그 사실을 보고 자리에 적는다(세션 창에선 빈 화면 대신)
 const HISTORY_TURNS = 10; // 처음 보여 줄 턴 수(이번 턴 포함), 위로 스크롤하면 10턴씩 더(사용자 선택)
-function reportHtmlFile({ provider, sessionId, cwd, name, pending, draftKey, clearDraft, marks, gotoTs, gotoSaved } = {}) {
-  let rep = { text: '', prompt: '', tsMs: null }, history = [], more = false;
+function reportHtmlFile({ provider, sessionId, cwd, name, pending, pendingSince, draftKey, clearDraft, marks, gotoTs, gotoSaved } = {}) {
+  let rep = { text: '', prompt: '', tsMs: null }, history = [], more = false, dropped = 0;
   try {
     const file = sessionTranscriptFile(provider, sessionId, cwd);
     if (file) {
       const r = report.readTurns(file, provider, HISTORY_TURNS); more = r.more;
       // 보낸 직후(pending)엔 기록의 마지막 턴도 이전 대화다
-      if (pending) history = r.turns; else { history = r.turns.slice(0, -1); rep = r.turns[r.turns.length - 1] || rep; }
+      // 보낸 글이 벌써 기록에 턴으로 들어왔으면(소켓 주입은 바로 기록된다) 빼고 '기다리는 중' 블록 하나로만 — 안 빼면 같은 요청이 두 블록(2026-11 실측)
+      if (pending) { history = r.turns; while (pendingSince && history.length && history[history.length - 1].askMs >= pendingSince - 5000) { history = history.slice(0, -1); dropped++; } } else { history = r.turns.slice(0, -1); rep = r.turns[r.turns.length - 1] || rep; }
     }
   } catch {}
-  const shown = history.length + (pending ? 0 : (rep.text || rep.prompt ? 1 : 0));
+  const shown = history.length + dropped + (pending ? 0 : (rep.text || rep.prompt ? 1 : 0)); // 뺀 턴도 '보인 것'으로 쳐야 이전 대화 불러오기가 겹치지 않는다
   const title = name || (cwd ? path.basename(cwd) : '최종 보고');
   const htmlPath = path.join(app.getPath('userData'), 'report.html');
   fs.writeFileSync(htmlPath, report.renderReportHtml({ ...rep, text: rep.text || '아직 보여 줄 답변이 없어요.', title, cwd: cwd ? cwd.replace(os.homedir(), '~') : '', provider, nonce: crypto.randomBytes(16).toString('base64'), pending, draftKey, clearDraft, history, more, shown, attachDir: attachDir(), marks, gotoTs, gotoSaved }));
-  return { ok: true, htmlPath, empty: !rep.text, tsMs: rep.tsMs || 0 };
+  return { ok: true, htmlPath, empty: !rep.text, tsMs: rep.tsMs || 0, askMs: rep.askMs || null };
+}
+// 세션 창 진행 표시용: 마지막 턴의 요청 시각과 중간 과정 줄 전부(진행 중이라 마지막 글까지). 기록 파일 (mtime,size)가 같으면 다시 읽지 않는다
+const liveTurnCache = new Map();
+function liveTurn({ provider, sessionId, cwd } = {}) {
+  const file = sessionTranscriptFile(provider, sessionId, cwd); if (!file) return null;
+  let st; try { st = fs.statSync(file); } catch { return null; }
+  const c = liveTurnCache.get(file); if (c && c.mtimeMs === st.mtimeMs && c.size === st.size) return c.v;
+  let v = null;
+  try { const t = report.readTurns(file, provider, 1).turns.slice(-1)[0]; if (t) v = { askMs: t.askMs || null, ended: !!t.ended, steps: (t.live || []).slice(-200).map(x => ({ k: x.k, t: x.t.length > 400 ? x.t.slice(0, 400) + '…' : x.t, at: x.at || null })) }; } catch {}
+  liveTurnCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, v });
+  if (liveTurnCache.size > 20) liveTurnCache.delete(liveTurnCache.keys().next().value);
+  return v;
 }
 // 세션 창 목록 정렬용: 그 세션에 마지막 턴 답변이 있는지·시각. 기록 파일 (mtime,size)가 같으면 다시 읽지 않는다
 const reportInfoCache = new Map();
@@ -1843,6 +1940,7 @@ function sessWin() {
     sessions: () => (petMgr ? petMgr.listView() : []),
     forms: () => allPendingForms(),
     reportInfo,
+    liveTurn,
     formHtml: formHtmlFile,
     reportHtml: reportHtmlFile,
     ackPet: (id) => petMgr && petMgr.petAction(id, 'ack'),
@@ -1877,6 +1975,23 @@ ipcMain.handle('report-send', async (_e, raw, files) => {
   const text = attach.joinAttach(raw, attach.cleanPaths(attachDir(), files)); // 첨부는 메시지 끝에 경로 목록으로
   // 대상은 보내기 시작할 때 정한다(relay 폴백은 7~14초 — 그사이 다른 세션을 골라도 '보냄' 표시는 보낸 세션에)
   try { const r = await sendToSession({ ...ctx, text }); if (r && r.ok) sessWin().markSent(ctx.key, text); return r; } catch (err) { return { ok: false, error: String(err.message || err) }; }
+});
+// 보고 입력칸의 `! 명령`(2026-11 사용자 결정): 소켓으로 넘기면 세션엔 '다른 세션이 보낸 부탁'으로 들어가 Claude가 push 같은 일을 망설인다.
+// → 사용자가 직접 친 명령이니 앱이 그 세션 작업 폴더에서 사용자 권한으로 실행하고, 결과만 세션에 알린다. 되돌리기 어려운 명령은 화면에서 한 번 더 눌러야 실행
+ipcMain.handle('report-bang', async (_e, raw, confirmed) => {
+  const cmd = bang.parseBang(raw);
+  if (!cmd) return { ok: false, error: '실행할 명령이 없어요' };
+  const why = bang.danger(cmd);
+  if (why && !confirmed) return { ok: false, confirm: why };
+  const ctx = sessWin().current();
+  if (!ctx) return { ok: false, error: '어느 세션인지 몰라요' };
+  if (!ctx.cwd || !fs.existsSync(ctx.cwd)) return { ok: false, error: '작업 폴더를 찾지 못했어요' };
+  const r = await bang.run(cmd, { cwd: ctx.cwd });
+  const note = bang.sessionNote(cmd, r);
+  let s; try { s = await sendToSession({ ...ctx, text: note }); } catch (err) { s = { ok: false, error: String(err.message || err) }; }
+  // markSent는 안 부른다 — 부르면 화면을 바로 다시 그려 방금 보여 준 실행 결과가 사라진다(세션이 답하면 평소처럼 새 보고로 갱신)
+  const out = r.out.length > 20000 ? '… (앞부분 생략)\n' + r.out.slice(-20000) : r.out;
+  return { ok: true, ran: true, cmd, code: r.code, timedOut: r.timedOut, out: out + (r.cut ? '\n… (출력이 너무 길어 잘랐어요)' : ''), notified: !!(s && s.ok), error: s && !s.ok ? s.error : undefined };
 });
 // 이전 대화 더 불러오기: 화면에 보인 기록 턴 수(shown) 위로 10턴
 ipcMain.handle('report-more', (_e, shown) => {
@@ -1918,7 +2033,9 @@ ipcMain.on('sess-nav-bookmarks', (_e, rect) => {
   } catch {}
 });
 ipcMain.on('sess-nav-memo-open', (_e, on) => { try { sessWin().setMemoOpen(on); } catch {} });
-ipcMain.on('sess-nav-memo-save', (_e, root, text) => { try { sessWin().saveMemo(root, text); } catch {} });
+ipcMain.on('sess-nav-memo-save', (_e, root, id, text) => { try { sessWin().saveMemo(root, id, text); } catch {} });
+ipcMain.on('sess-nav-memo-delete', (_e, root, id) => { try { sessWin().deleteMemo(root, id); } catch {} });
+ipcMain.handle('report-add-memo', (_e, text) => { try { return { ok: typeof text === 'string' && text.length <= 100000 && sessWin().addMemoText(text) }; } catch { return { ok: false }; } });
 ipcMain.on('sess-nav-copy', (_e, text) => { if (typeof text === 'string' && text.length <= 100000) require('electron').clipboard.writeText(text); });
 ipcMain.on('sess-nav-open-url', (_e, url) => { if (typeof url === 'string' && /^https?:\/\/\S+$/.test(url)) shell.openExternal(url); });
 // 첨부: 화면이 보낸 파일 내용을 앱 첨부 폴더에 복사 / 요청 칸의 첨부를 기본 앱으로 열기(첨부 폴더 안만)

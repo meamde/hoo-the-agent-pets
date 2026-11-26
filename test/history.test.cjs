@@ -47,7 +47,23 @@ test('Codex 턴: commentary는 중간 글, 같은 요청이 이벤트·메시지
     ev('event_msg', { type: 'user_message', message: '둘째 요청' }) + ev('response_item', { type: 'message', role: 'assistant', content: [{ text: '둘째 답' }] }));
   const r = readTurns(f, 'codex', 5);
   assert.equal(r.turns.length, 2);
-  assert.deepEqual(r.turns[0], { prompt: '첫 요청', images: [], text: '첫 답', mids: ['살펴볼게요'], tsMs: Date.parse(ts(1)), partial: false });
+  const { steps, live, askMs, ...rest } = r.turns[0];
+  assert.deepEqual(rest, { prompt: '첫 요청', images: [], text: '첫 답', mids: ['살펴볼게요'], tsMs: Date.parse(ts(1)), partial: false });
+  assert.deepEqual(steps.map(x => x.t), ['살펴볼게요']); assert.deepEqual(live.map(x => x.t), ['살펴볼게요', '첫 답']); // 답변 글은 중간 과정에서 뺀다(진행 중 화면엔 다)
+});
+test('중간 과정 줄: 도구 호출은 무엇을 했는지 짧게, 중간 글은 그대로, 답변 글은 뺀다', () => {
+  const f = path.join(dir, 'steps.jsonl');
+  const a = (content, s) => line({ type: 'assistant', timestamp: ts(s), message: { role: 'assistant', content } });
+  const res = (s) => line({ type: 'user', timestamp: ts(s), message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'x', content: 'ok' }] } });
+  fs.writeFileSync(f, line({ type: 'user', timestamp: ts(1), message: { role: 'user', content: '고쳐 줘' } }) +
+    a([{ type: 'tool_use', name: 'Read', input: { file_path: '/a/b/menu.sh' } }], 2) + res(3) +
+    a([{ type: 'text', text: '원인을 찾았어요' }], 4) + a([{ type: 'tool_use', name: 'Bash', input: { command: 'git commit', description: '커밋' } }], 5) + res(6) +
+    a([{ type: 'tool_use', name: 'ToolSearch', input: {} }], 7) + res(8) +
+    a([{ type: 'text', text: '고쳤어요' }], 9));
+  const t = readTurns(f, 'claude', 1).turns[0];
+  assert.deepEqual(t.steps.map(x => [x.k, x.t]), [['tool', 'menu.sh 읽기'], ['say', '원인을 찾았어요'], ['tool', '커밋']]);
+  assert.equal(t.text, '고쳤어요'); assert.equal(t.askMs, Date.parse(ts(1)));
+  assert.equal(t.live.length, 4);
 });
 test('보고 화면: 턴마다 한 세트(최신만 보임)·요청 2줄 접기·중간 과정 접힘, 첨부 미리보기는 첨부 폴더 안만', () => {
   const adir = path.join(dir, 'att');
@@ -88,4 +104,21 @@ test('첨부: 이름 정리·저장·경로 검사·메시지 붙이기/떼기·
   const old = path.join(root, '2020-01-01'); fs.mkdirSync(old); fs.writeFileSync(path.join(old, 'f'), 'x');
   attach.pruneOld(root);
   assert.ok(!fs.existsSync(old) && fs.existsSync(r.path));
+});
+
+test('답변 글이 없는 턴(도구로 끝남·진행 중)도 요청 시각을 턴 시각으로 — 비면 책갈피·보던 턴 기억이 안 되고 보고가 계속 다시 불렸다', () => {
+  const f = path.join(dir, 'notext.jsonl');
+  fs.writeFileSync(f, turn(1) + user('도구만 쓰고 끝난 요청', 5) + asst([{ type: 'tool_use', id: 'x', name: 'Bash', input: {} }], 6));
+  const t = readTurns(f, 'claude', 10).turns;
+  assert.equal(t[0].tsMs, Date.parse(ts(1)), '글이 있으면 마지막 글 시각 그대로(기존 책갈피 유지)');
+  assert.equal(t[1].tsMs, Date.parse(ts(5)), '글이 없으면 요청 시각');
+  assert.equal(claudeReport(f).tsMs, Date.parse(ts(5)));
+});
+test('턴 끝 표시(turn_duration) → ended, 그 뒤 새 글이 오면 다시 진행 중 — 대화 압축 중에 끝난 턴을 진행 중으로 그리지 않게', () => {
+  const f = path.join(dir, 'ended.jsonl');
+  const end = line({ type: 'system', subtype: 'turn_duration', timestamp: ts(3) });
+  fs.writeFileSync(f, turn(1) + end + line({ type: 'system', subtype: 'compact_boundary', timestamp: ts(4) }));
+  assert.equal(readTurns(f, 'claude', 1).turns[0].ended, true);
+  fs.writeFileSync(f, turn(1) + end + user('다음', 5) + asst([{ type: 'text', text: '보는 중' }, { type: 'tool_use', id: 'x', name: 'Bash', input: {} }], 5));
+  assert.equal(readTurns(f, 'claude', 1).turns[0].ended, false);
 });

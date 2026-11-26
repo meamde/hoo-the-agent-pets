@@ -97,6 +97,7 @@ test('목록 안 코드 블록은 목록 들여쓰기를 걷어 내고 복사 �
   assert.equal(dedent('   npm i\n     --save\n\n   ls'), 'npm i\n  --save\n\nls');
   const html = codeBlock('   echo hi\n   ls', 'sh');
   assert.match(html, /class="code-copy"/);
+  assert.match(html, /class="code-memo"/);
   assert.doesNotMatch(html, /<code>\s+/);
 });
 test('CSS 코드 블록의 작은따옴표가 &#39;로 깨지지 않는다', () => {

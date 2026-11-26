@@ -22,6 +22,10 @@ test('실제 세션 명령은 통과 (프롬프트에 daemon 같은 단어가 �
 test('cwd가 cc-daemon 아래면 내부', () => {
   assert.equal(isInternalClaudeHelper('claude', '/private/tmp/cc-daemon-501/0a0b0c0d/spare'), true);
   assert.equal(isInternalClaudeHelper('claude', '/Users/me/work/proj'), false);
+  // Chrome 확장 연결 도우미(실측: 'chrome' 펫)
+  assert.equal(isInternalClaudeHelper('/Users/me/.local/bin/claude --chrome-native-host'), true);
+  assert.equal(isInternalClaudeHelper('claude', '/Users/me/.claude/chrome'), true);
+  assert.equal(isInternalClaudeHelper('claude --chrome', '/Users/me/work/proj'), false);
 });
 
 test('세션 등록 파일 병합: 파킹 껍데기 제거, versions 바이너리 세션 추가, sid 고정', () => {

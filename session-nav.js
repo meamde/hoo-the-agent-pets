@@ -201,36 +201,129 @@ function renderTop() {
     seg.append(b);
   }
 }
-// ── 세션 메모(2026-11 사용자 요청): 오른쪽 칸, 작업 폴더별 하나, 적는 대로 저장 + 주소·명령 빠른 복사 ──
-let memoRoot = null, memoTimer = null, memoWant = null;
+// ── 세션 메모(2026-11 사용자 요청): 오른쪽 칸, 작업 폴더별 메모 여러 개(시안 B: 목록 → 아래에서 편집), 적는 대로 저장 + 주소·명령 빠른 복사 ──
+const ICON_TRASH = SVG('<path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/>', 14, 2);
+let memoRoot = null, memoId = null, memoTimer = null, memoWant = null, memoAsk = null, memoOpenRow = null;
+const memoPick = {}; // 폴더별로 고른 메모 id(창이 떠 있는 동안)
 try { const v = localStorage.getItem('sessNav.memo'); memoWant = v == null ? null : v === '1'; } catch {}
+const newMemoId = () => 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 function renderMemo() {
-  const m = data.memo || { open: false, root: '', text: '' }, cur = data.sel && data.items.find(x => x.key === data.sel.key);
+  const m = data.memo || { open: false, root: '', list: [] }, cur = data.sel && data.items.find(x => x.key === data.sel.key);
   // 창을 다시 열면 지난번 열림 상태로(메인은 창을 닫으면 잊는다)
-  if (memoWant != null && cur) { const w = memoWant; memoWant = null; if (w !== !!m.open) { window.sessNav.memoOpen(w); return; } }
+  if (memoWant != null && cur && !m.focus) { const w = memoWant; memoWant = null; if (w !== !!m.open) { window.sessNav.memoOpen(w); return; } }
+  if (m.focus) { memoWant = null; try { localStorage.setItem('sessNav.memo', '1'); } catch {} }
   $('#memobtn').hidden = !cur; $('#memobtn').setAttribute('aria-pressed', String(!!m.open)); $('#memobtn').classList.toggle('on', !!m.open);
   const box = $('#memo'); box.hidden = !(m.open && cur && m.root);
   if (box.hidden) return;
-  const ta = $('#memotext');
+  const list = m.list || [], ta = $('#memotext');
   $('#memowhere').textContent = m.root.replace(/^\/(Users|home)\/[^/]+/, '~');
-  // 적는 중에는 덮어쓰지 않는다 — 다른 폴더로 바뀌었을 때·포커스가 없을 때만 저장된 글로
-  if (memoRoot !== m.root) { flushMemo(); memoRoot = m.root; ta.value = m.text; $('#memostate').textContent = ''; }
-  else if (document.activeElement !== ta && !memoTimer) ta.value = m.text;
-  const q = $('#memoquick'); q.replaceChildren();
-  const quick = m.quick || []; $('#memoqh').hidden = !quick.length;
-  for (const it of quick) {
-    const r = el('div', 'qrow'), v = el('span', 'qv', it.value); v.title = it.value; r.append(v);
-    const cp = el('button', 'qb'); cp.type = 'button'; cp.innerHTML = ICON_COPY; cp.setAttribute('aria-label', '복사'); cp.title = '복사';
-    cp.addEventListener('click', () => { window.sessNav.copy(it.value); cp.classList.add('done'); setTimeout(() => cp.classList.remove('done'), 900); });
-    r.append(cp);
-    if (it.kind === 'url' && /^https?:\/\//.test(it.value)) { const op2 = el('button', 'qb'); op2.type = 'button'; op2.innerHTML = ICON_OPEN; op2.setAttribute('aria-label', '브라우저로 열기'); op2.title = '브라우저로 열기'; op2.addEventListener('click', () => window.sessNav.openUrl(it.value)); r.append(op2); }
-    q.append(r);
+  // 펼친 메모(2026-11 사용자 요청: 누른 메모가 그 자리에서 편집칸으로 펼쳐짐, 다시 누르면 접힘): 방금 넣은 메모(focus) → 이 폴더에서 펼쳤던 것.
+  // 아직 저장 전인 새 메모(id만 정함)는 목록에 없어도 빈 메모로 그려 둔다
+  if (m.focus) memoPick[m.root] = m.focus;
+  let id = memoPick[m.root] || null;
+  const pendingNew = id && memoId === id && memoRoot === m.root && !list.some(x => x.id === id);
+  if (id && !list.some(x => x.id === id) && !pendingNew) id = null;
+  memoPick[m.root] = id;
+  const rows = pendingNew ? [{ id, text: ta.value, quick: [] }].concat(list) : list;
+  const mm = rows.find(x => x.id === id) || { id, text: '', quick: [] };
+  // 목록 — 펼친 줄(입력칸이 든 줄)은 옮기지 않는다: 옮기면 입력칸 포커스·한글 조합이 끊긴다
+  const L = $('#memolist'), ed = $('#memoed');
+  if (!memoOpenRow || memoOpenRow.dataset.id !== (id || '')) {
+    memoOpenRow = null;
+    if (id) { memoOpenRow = el('div', 'mrow open'); memoOpenRow.dataset.id = id; memoOpenRow.setAttribute('role', 'listitem'); memoOpenRow.append(el('div', 'mhead')); }
   }
+  for (const c of [...L.children]) if (c !== memoOpenRow) c.remove();
+  const want = [];
+  for (const x of rows) {
+    const live = x.id === memoId && memoRoot === m.root ? ta.value : x.text; // 적는 중인 메모는 화면 글로
+    const lines = live.split('\n').filter(l => l.trim() && !/^\s*(```|~~~)[\w+-]*\s*$/.test(l)).map(l => l.replace(/^\s*(```|~~~)/, '').replace(/(```|~~~)\s*$/, '')).filter(l => l.trim()), title = lines[0] ? lines[0].trim() : '';
+    const d = el('button', 'mdel'); d.type = 'button'; d.innerHTML = ICON_TRASH; d.setAttribute('aria-label', '메모 삭제'); d.title = '삭제';
+    // 빈 메모는 바로, 내용이 있으면 한 번 확인(사용자 선택)
+    d.addEventListener('click', (e) => { e.stopPropagation(); if (!live.trim()) dropMemo(m.root, x.id); else { memoAsk = x.id; renderMemo(); } });
+    if (memoAsk === x.id) {
+      const r = x.id === id ? memoOpenRow : el('div', 'mrow ask');
+      const t = el('div', 'mt'); t.append(el('b', '', '이 메모를 지울까요?'), el('span', '', title || '(빈 메모)'));
+      const no = el('button', 'mbtn', '취소'); no.type = 'button'; no.addEventListener('click', (e) => { e.stopPropagation(); memoAsk = null; renderMemo(); });
+      const yes = el('button', 'mbtn del', '삭제'); yes.type = 'button'; yes.addEventListener('click', (e) => { e.stopPropagation(); memoAsk = null; dropMemo(m.root, x.id); });
+      if (r === memoOpenRow) { const h = r.querySelector('.mhead'); h.className = 'mhead ask'; h.replaceChildren(t, no, yes); }
+      else { r.setAttribute('role', 'listitem'); r.append(t, no, yes); }
+      want.push(r); setTimeout(() => yes.focus(), 0); continue;
+    }
+    const t = el('div', 'mt');
+    if (x.id === id) {
+      // 펼친 줄: 머리(제목·삭제, 누르면 접기) + 입력칸·빠른 복사
+      t.append(el('b', title ? '' : 'none', title || '새 메모'));
+      const h = memoOpenRow.querySelector('.mhead'); h.className = 'mhead'; h.title = '접기'; h.replaceChildren(t, d);
+      h.onclick = () => { flushMemo(); memoPick[m.root] = null; memoAsk = null; renderMemo(); };
+      want.push(memoOpenRow); continue;
+    }
+    const r = el('div', 'mrow'); r.setAttribute('role', 'listitem');
+    t.append(el('b', title ? '' : 'none', title || '(빈 메모)'), ...(lines.length > 1 ? [el('span', '', lines.slice(1).join(' · ').slice(0, 120))] : []));
+    r.addEventListener('click', () => { flushMemo(); memoPick[m.root] = x.id; memoAsk = null; renderMemo(); setTimeout(() => ta.focus(), 30); });
+    // 접힌 메모에도 빠른 복사(사용자 요청: 펼치지 않고 바로 복사)
+    const quick = x.quick || [];
+    if (quick.length) { const top = el('div', 'mtop'); top.append(t, d); const qs = el('div', 'mquick'); for (const it of quick) qs.append(quickRow(it)); r.classList.add('hasq'); r.append(top, qs); }
+    else r.append(t, d);
+    want.push(r);
+  }
+  // 펼친 줄은 그대로 두고 나머지를 그 앞뒤에 끼운다
+  const oi = want.indexOf(memoOpenRow);
+  if (memoOpenRow && oi >= 0 && memoOpenRow.parentNode !== L) L.append(memoOpenRow);
+  want.forEach((r, i) => { if (r === memoOpenRow) return; if (oi >= 0 && i < oi) L.insertBefore(r, memoOpenRow); else L.append(r); });
+  if (memoOpenRow && oi < 0) memoOpenRow.remove();
+  L.hidden = !rows.length;
+  // 입력칸 자리: 펼친 줄 안, 없으면 숨김. 메모가 하나도 없으면 '새 메모' 단추
+  if (memoOpenRow && oi >= 0) { if (ed.parentNode !== memoOpenRow) memoOpenRow.append(ed); }
+  else if (ed.parentNode !== $('#memofree')) $('#memofree').append(ed);
+  $('#memofree').hidden = true;
+  $('#memoempty').hidden = !!rows.length;
+  // 적는 중에는 덮어쓰지 않는다 — 다른 메모로 바뀌었을 때·포커스가 없을 때만 저장된 글로
+  if (memoRoot !== m.root || memoId !== id) { flushMemo(); memoRoot = m.root; memoId = id; ta.value = mm.text; $('#memostate').textContent = ''; }
+  else if (document.activeElement !== ta && !memoTimer) ta.value = mm.text;
+  if (m.focus) setTimeout(() => ta.focus(), 60);
+  const q = $('#memoquick'); q.replaceChildren();
+  const quick = mm.quick || []; $('#memoqh').hidden = !quick.length;
+  for (const it of quick) q.append(quickRow(it));
 }
-function flushMemo() { if (!memoTimer) return; clearTimeout(memoTimer); memoTimer = null; if (memoRoot) window.sessNav.memoSave(memoRoot, $('#memotext').value); $('#memostate').textContent = '저장됨'; }
+// 빠른 복사 한 줄: 글을 눌러도 복사, 주소면 열기 단추. 메모 줄 클릭(펼치기)으로 번지지 않게 막는다
+function quickRow(it) {
+  // 코드 블록은 첫 줄 + 줄 수로 한 줄에 보이고, 누르면 블록 통째로 복사
+  const shown = it.kind === 'block' ? it.value.split('\n').find(l => l.trim()).trim() : it.value, n = it.kind === 'block' ? it.value.split('\n').length : 1;
+  const r = el('div', 'qrow'), v = el('span', 'qv', shown); v.title = it.value + '\n— 눌러서 복사'; r.append(v);
+  if (n > 1) r.append(el('span', 'qn', n + '줄'));
+  const cp = el('button', 'qb'); cp.type = 'button'; cp.innerHTML = ICON_COPY; cp.setAttribute('aria-label', '복사'); cp.title = '복사';
+  const copy = (e) => { e.stopPropagation(); window.sessNav.copy(it.value); cp.classList.add('done'); r.classList.add('done'); setTimeout(() => { cp.classList.remove('done'); r.classList.remove('done'); }, 900); };
+  cp.addEventListener('click', copy); v.addEventListener('click', copy);
+  r.append(cp);
+  if (it.kind === 'url' && /^https?:\/\//.test(it.value)) { const op2 = el('button', 'qb'); op2.type = 'button'; op2.innerHTML = ICON_OPEN; op2.setAttribute('aria-label', '브라우저로 열기'); op2.title = '브라우저로 열기'; op2.addEventListener('click', (e) => { e.stopPropagation(); window.sessNav.openUrl(it.value); }); r.append(op2); }
+  r.addEventListener('click', (e) => e.stopPropagation());
+  return r;
+}
+function dropMemo(root, id) {
+  if (memoRoot === root && memoId === id) { clearTimeout(memoTimer); memoTimer = null; memoId = null; }
+  if (memoPick[root] === id) delete memoPick[root];
+  window.sessNav.memoDelete(root, id); $('#memostate').textContent = '지움';
+}
+function flushMemo() {
+  if (!memoTimer) return; clearTimeout(memoTimer); memoTimer = null;
+  if (memoRoot && memoId) window.sessNav.memoSave(memoRoot, memoId, $('#memotext').value);
+  $('#memostate').textContent = '저장됨';
+}
 $('#memotext').addEventListener('input', () => { $('#memostate').textContent = '적는 중…'; clearTimeout(memoTimer); memoTimer = setTimeout(flushMemo, 500); });
 $('#memotext').addEventListener('blur', flushMemo);
 window.addEventListener('beforeunload', flushMemo);
+// 새 메모: id를 화면이 정해 바로 펼친다(저장이 돌아오기 전에도 빈 줄로 보임)
+function newMemo() {
+  if (!memoRoot) return; flushMemo(); memoAsk = null;
+  const id = newMemoId(); memoPick[memoRoot] = id; window.sessNav.memoSave(memoRoot, id, '');
+  memoId = id; $('#memotext').value = ''; $('#memostate').textContent = '새 메모'; renderMemo(); setTimeout(() => $('#memotext').focus(), 60);
+}
+$('#memonew').addEventListener('click', newMemo);
+// 안내는 ? 단추로 접고 펼친다(사용자 요청: 설명이 장황하니 따로) — 펼침 상태는 기억
+function setMemoHelp(on) { $('#memohelp').hidden = !on; $('#memohelpbtn').classList.toggle('on', on); $('#memohelpbtn').setAttribute('aria-expanded', String(on)); try { localStorage.setItem('sessNav.memoHelp', on ? '1' : '0'); } catch {} }
+try { if (localStorage.getItem('sessNav.memoHelp') === '1') setMemoHelp(true); } catch {}
+$('#memohelpbtn').addEventListener('click', () => setMemoHelp($('#memohelp').hidden));
+$('#memoempty').addEventListener('click', newMemo);
 $('#memobtn').addEventListener('click', () => { const on = !(data.memo && data.memo.open); try { localStorage.setItem('sessNav.memo', on ? '1' : '0'); } catch {} window.sessNav.memoOpen(on); if (on) setTimeout(() => $('#memotext').focus(), 80); });
 $('#memoclose').addEventListener('click', () => { try { localStorage.setItem('sessNav.memo', '0'); } catch {} window.sessNav.memoOpen(false); });
 $('#q').addEventListener('input', (e) => { query = e.target.value; render(); });

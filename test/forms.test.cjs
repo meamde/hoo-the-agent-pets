@@ -62,3 +62,11 @@ test('폼 본문의 http(s) 링크는 <a>로(코드 글꼴로 바뀌지 않음),
  assert.match(html, /<a href="https:\/\/e\.com\/b">https:\/\/e\.com\/b<\/a>\)/);
  assert.ok(!/href="javascript/.test(html));
 });
+test('폼 화면도 고른 글 우클릭 메뉴(복사·새 메모로 추가), 화면 스크립트 문법 정상', () => {
+ const h = harness();
+ const html = h.context.renderFormHtml({ title: 't', items: [{ id: 'a', kind: 'issue', heading: 'h', detail: '```sh\nls\n```' }] }, { id: 'x' });
+ assert.match(html, /id="ctx"[^>]*hidden/); assert.match(html, /data-act="memo"/);
+ const scripts = [...html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)].map(m => m[1]);
+ for (const s of scripts) new Function(s); // 템플릿 문자열 안이라 백틱·\n 이스케이프가 깨지면 여기서 걸린다
+ assert.ok(scripts.some(s => s.includes("window.sessionForm.addMemo(code ? FENCE + '\\n'")));
+});
