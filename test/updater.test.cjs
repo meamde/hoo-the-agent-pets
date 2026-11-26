@@ -12,3 +12,9 @@ test('이 아키텍처용 zip만 고른다', () => {
   assert.equal(pickAsset(rel, 'x64').name, 'Hoo-1.0.2-x64.zip');
   assert.equal(pickAsset({ assets: [] }, 'arm64'), null);
 });
+test('dmg가 있으면 dmg 우선(이 아키텍처 이름 → 이름에 아키텍처 없는 dmg), 다른 아키텍처 dmg는 안 고름', () => {
+  const both = { assets: [{ name: 'Hoo-1.1.2-arm64.zip' }, { name: 'Hoo-1.1.2-x64.dmg' }, { name: 'Hoo-1.1.2-arm64.dmg' }] };
+  assert.equal(pickAsset(both, 'arm64').name, 'Hoo-1.1.2-arm64.dmg');
+  assert.equal(pickAsset({ assets: [{ name: 'Hoo-1.1.2.dmg' }] }, 'arm64').name, 'Hoo-1.1.2.dmg');
+  assert.equal(pickAsset({ assets: [{ name: 'Hoo-1.1.2-x64.dmg' }, { name: 'Hoo-1.1.2-arm64.zip' }] }, 'arm64').name, 'Hoo-1.1.2-arm64.zip');
+});

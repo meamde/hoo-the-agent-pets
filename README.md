@@ -65,6 +65,17 @@ Claude Code와 **Codex CLI · Codex 데스크톱 앱** 세션을 함께 표시�
   - **Codex CLI** 0.153+ 및/또는 **Codex 데스크톱 앱**
 - **python3** — 상태 훅에 사용(선택. 없으면 트랜스크립트/CPU로 폴백)
 
+## 설치 (릴리스 dmg)
+
+[릴리스](https://github.com/meamde/hoo-the-agent-pets/releases)에서 `Hoo-<버전>-arm64.dmg`를 받아 열고, **Hoo를 Applications 폴더로 끌어다 놓으면** 설치됩니다.
+개발자 인증서로 서명·공증하지 않은 앱이라 처음 한 번은 막힐 수 있습니다 → Finder에서 우클릭 → 열기, 또는:
+
+```bash
+xattr -dr com.apple.quarantine "/Applications/Hoo.app"
+```
+
+설치한 뒤에는 앱이 새 릴리스를 알려 주고, 누르면 받아서 교체합니다.
+
 ## 설치 & 실행 (소스)
 
 ```bash
@@ -90,8 +101,7 @@ npm start          # 또는 ./start.sh (백그라운드 실행 + 중복 방지)
 내부적으로 `electron-packager` 빌드 → 아이콘 교체 → ad-hoc 재서명 → 구버전 휴지통 이동 → `/Applications` 설치를 자동으로 수행합니다.
 앱은 `app.dock.hide()`를 호출하므로 실행 중 독에 아이콘이 보이지 않습니다(독 등록은 Finder에서 드래그).
 
-**다른 맥에 배포할 때**: 개발자 서명/공증이 없으므로 압축은 서명 보존을 위해 `ditto -c -k --keepParent`로 하고, 받는 쪽에서
-`xattr -dr com.apple.quarantine "/Applications/Hoo.app"` 후 우클릭 → 열기. 전체 절차는 [`CLAUDE.md`](CLAUDE.md)의 **패키징** 섹션 참고.
+**배포용 dmg 만들기**: `./scripts/package.sh` → `dist/Hoo-<버전>-arm64.dmg`(앱 + Applications 바로가기 + 화살표 배경, 배경은 `scripts/dmg/make-background.swift`로 그림). 전체 절차는 [`CLAUDE.md`](CLAUDE.md)의 **패키징** 섹션 참고.
 
 ---
 

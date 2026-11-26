@@ -3,7 +3,8 @@ const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('report', {
   send: (text, files) => ipcRenderer.invoke('report-send', text, files || []), // 그 세션에 추가 명령 전달(첨부 경로 포함)
-  bang: (text, confirmed) => ipcRenderer.invoke('report-bang', text, !!confirmed), // `! 명령` → 앱이 그 세션 작업 폴더에서 직접 실행 + 결과를 세션에 알림
+  bang: (text, confirmed) => ipcRenderer.invoke('report-bang', text, !!confirmed),
+  viewForm: (id) => ipcRenderer.invoke('report-form-view', id), // 요청 칸 '보낸 폼 보기'(읽기 전용 폼) // `! 명령` → 앱이 그 세션 작업 폴더에서 직접 실행 + 결과를 세션에 알림
   attach: (f) => ipcRenderer.invoke('attach-save', f), // ⌘V·끌어다 놓은 파일 → 앱 첨부 폴더에 복사
   openFile: (p) => ipcRenderer.invoke('attach-open', p), // 요청 칸의 첨부를 기본 앱으로
   more: (shown) => ipcRenderer.invoke('report-more', shown), // 위로 스크롤 → 이전 대화 10턴 더

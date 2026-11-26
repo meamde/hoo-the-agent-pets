@@ -70,3 +70,24 @@ test('폼 화면도 고른 글 우클릭 메뉴(복사·새 메모로 추가), �
  for (const s of scripts) new Function(s); // 템플릿 문자열 안이라 백틱·\n 이스케이프가 깨지면 여기서 걸린다
  assert.ok(scripts.some(s => s.includes("window.sessionForm.addMemo(code ? FENCE + '\\n'")));
 });
+test('보낸 폼 읽기 전용: 답을 채우고 입력을 막는 스크립트·돌아가기 버튼, 폼 응답 턴에 formId(같은 세션·가까운 시각만)', () => {
+ const h = harness();
+ const form = { sessionId: 'S1', title: 't', items: [{ id: 'a', heading: 'h', input: { type: 'radio', options: ['x', 'y'] } }] };
+ const html = h.context.renderFormHtml(form, { id: 'f1', readonly: true, answers: { a: { choice: 'y', note: '참고' }, __extra: '더' }, answeredAt: Date.UTC(2026, 10, 1) });
+ assert.match(html, /보낸 응답 · 읽기 전용/); assert.match(html, /id="roback"/); assert.match(html, /<footer class="ro">/);
+ for (const m of html.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) new Function(m[1]);
+ assert.ok(!/id="roback"/.test(h.context.renderFormHtml(form, { id: 'f1' })), '평소 폼엔 없음');
+ // formId 달기: 임시 HOME의 공용 폴더 done/
+ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'pets-ro-')), done = path.join(home, 'Library/claude-session-pets-forms/done'); fs.mkdirSync(done, { recursive: true });
+ const old = process.env.HOME; process.env.HOME = home;
+ try {
+  const put = (id, sid, at) => { fs.writeFileSync(path.join(done, id + '.json'), JSON.stringify({ ...form, sessionId: sid })); const f = path.join(done, id + '.answer.json'); fs.writeFileSync(f, '{}'); fs.utimesSync(f, at / 1000, at / 1000); };
+  const T = Date.UTC(2026, 10, 2, 3, 0);
+  put('mine', 'S1', T + 2000); put('other', 'S2', T + 500); put('old', 'S1', T - 3600e3);
+  const turns = [{ prompt: '아래는 사용자가 입력 폼에 채워 보낸 응답입니다. 이 결정에 따라…\n■ h', askMs: T }, { prompt: '그냥 요청', askMs: T }];
+  h.context.annotateFormTurns(turns, 'S1');
+  assert.equal(turns[0].formId, 'mine'); assert.equal(turns[1].formId, undefined);
+  fs.mkdirSync('/tmp/session-pets-test-data', { recursive: true }); assert.equal(h.context.answeredFormHtmlFile('mine').ok, true);
+  assert.equal(h.context.answeredFormHtmlFile('../x').ok, false);
+ } finally { process.env.HOME = old; }
+});

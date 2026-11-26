@@ -1441,6 +1441,9 @@ function listForms(sessionId, provider) {
 const FORM_CUSTOM = '__custom__'; // 폼 선택지의 '직접 입력' 센티널 값
 function renderFormHtml(form, ctx) {
   const items = Array.isArray(form.items) ? form.items : [];
+  // 읽기 전용(보고 요청 칸 '보낸 폼 보기', 2026-11): 보낸 답을 채우고 입력·전송을 모두 막는다 — 화면 스크립트가 CTX.answers로 채움
+  const RO = !!(ctx && ctx.readonly);
+  const RO_AT = RO && ctx.answeredAt ? (() => { const d = new Date(ctx.answeredAt), z = (n) => String(n).padStart(2, '0'); return `${d.getMonth() + 1}월 ${d.getDate()}일 ${z(d.getHours())}:${z(d.getMinutes())}`; })() : '';
   // 본문 텍스트: escape 후 가벼운 마크업만 허용 (`코드`, **굵게**, 빈 줄=문단). XSS 안전(escape가 먼저)
   //  · 백틱 없는 식별자(camelCase·snake_case·a.b 체인·key=value·fn())도 코드 글꼴로 자동 표시
   //  · 줄바꿈 없는 긴 문단은 문장마다 한 줄(• 목록)로 나눠 훑어보기 쉽게
@@ -1661,11 +1664,19 @@ function renderFormHtml(form, ctx) {
   #ctx button svg{color:var(--muted);flex:none}
   #ctxmsg{position:fixed;left:50%;bottom:84px;transform:translateX(-50%);z-index:41;padding:7px 14px;border-radius:16px;background:var(--btn);color:var(--btn-ink);font-size:12.5px;pointer-events:none}
   #ctxmsg[hidden]{display:none}
+  /* 읽기 전용(보낸 폼) */
+  .robadge{display:inline-block;margin-bottom:8px;padding:2px 10px;border-radius:999px;background:var(--panel2);color:var(--muted);font-size:12px;font-weight:600}
+  footer.ro #sendstate,footer.ro #cancelwork,footer.ro #cancel,footer.ro #send{display:none}
+  #roback{height:36px;padding:0 16px;border-radius:9px;border:1px solid var(--line2);background:var(--panel);color:var(--ink);font:inherit;font-weight:600;cursor:pointer}
+  body.readonly .opt{cursor:default}
+  body.readonly .opt:not(:has(input:checked)){opacity:.45}
+  body.readonly .madd,body.readonly .manual.closed{display:none}
+  body.readonly .fin:disabled,body.readonly .fmanual:disabled{color:var(--ink);-webkit-text-fill-color:var(--ink);opacity:1;resize:none}
   ${HL_CSS}
 ${ATTACH_CSS}
 </style></head>
 <body>
-  <header><div class="wrap"><h1>${escHtml(form.title || '세션 입력')}</h1><p>${inline(form.intro || '답을 보내면 이 세션이 이어서 작업해요.')}</p></div></header>
+  <header><div class="wrap">${RO ? `<div class="robadge">보낸 응답 · 읽기 전용${RO_AT ? ' · ' + escHtml(RO_AT) : ''}</div>` : ''}<h1>${escHtml(form.title || '세션 입력')}</h1><p>${inline(form.intro || '답을 보내면 이 세션이 이어서 작업해요.')}</p></div></header>
   <main id="form" class="wrap">${cards}
     <section class="card extra-card">
       <div class="chead"><span class="kind k-extra">추가 요청</span></div>
@@ -1677,7 +1688,8 @@ ${ATTACH_CSS}
   </main>
   <div id="ctx" role="menu" aria-label="고른 글" hidden><button type="button" role="menuitem" data-act="copy"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a1 1 0 0 1 1-1h9"/></svg>복사</button><button type="button" role="menuitem" data-act="memo"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h14v12l-4 4H5z"/><path d="M12 8v6M9 11h6"/></svg>새 메모로 추가</button></div>
   <div id="ctxmsg" role="status" hidden></div>
-  <footer><div class="wrap">
+  <footer${RO ? ' class="ro"' : ''}><div class="wrap">
+    ${RO ? '<span class="fspace"></span><button id="roback">최종 보고로 돌아가기</button>' : ''}
     <div id="sendstate" hidden><div class="pbar"><i></i></div><span id="sendmsg"></span></div>
     <button id="cancelwork">작업 취소</button>
     <span class="fspace"></span>
@@ -1798,10 +1810,29 @@ ${ATTACH_JS}
     });
     const ex = document.getElementById('extra'); if (ex && typeof s.__extra === 'string') ex.value = s.__extra;
   }
-  try { const d = JSON.parse(localStorage.getItem(DKEY) || 'null'); if (d) restoreSnap(d); } catch (e) {}
+  if (!CTX.readonly) { try { const d = JSON.parse(localStorage.getItem(DKEY) || 'null'); if (d) restoreSnap(d); } catch (e) {} }
   updateAll();
+  // 읽기 전용: 보낸 답(collect()와 같은 모양)을 초안 형식으로 바꿔 채운 뒤 모든 입력을 막는다
+  if (CTX.readonly) {
+    const A = CTX.answers || {}, snap = {};
+    document.querySelectorAll('main .card[data-id]').forEach(card => {
+      const a = A[card.dataset.id];
+      if (a && typeof a === 'object' && !Array.isArray(a)) {
+        const sel = a.custom != null ? (Array.isArray(a.choice) ? a.choice.concat([CUSTOM]) : CUSTOM) : a.choice;
+        snap[card.dataset.id] = { sel, man: a.custom != null ? String(a.custom) : (a.note || '') };
+      } else snap[card.dataset.id] = { sel: a == null ? null : a, man: '' };
+    });
+    snap.__extra = typeof A.__extra === 'string' ? A.__extra : '';
+    restoreSnap(snap); updateAll();
+    document.body.classList.add('readonly');
+    document.querySelectorAll('main input, main textarea, main select, main button').forEach(x => { x.disabled = true; });
+    const exCard = document.querySelector('.extra-card'); if (exCard && !snap.__extra && !(A.__extraFiles || []).length) exCard.hidden = true;
+    if (exCard && (A.__extraFiles || []).length) { const ul = document.createElement('ul'); for (const f of A.__extraFiles) { const li = document.createElement('li'); li.textContent = String(f).split('/').pop(); ul.appendChild(li); } exCard.appendChild(ul); }
+    document.getElementById('roback').addEventListener('click', () => window.sessionForm.cancel({ back: true }));
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') window.sessionForm.cancel({ back: true }); });
+  }
   document.addEventListener('input', (e) => { if (e.target.classList && e.target.classList.contains('fmanual')) e.target.classList.remove('need'); });
-  document.addEventListener('input', () => { try { localStorage.setItem(DKEY, JSON.stringify(snapshot())); } catch (e) {} });
+  document.addEventListener('input', () => { if (CTX.readonly) return; try { localStorage.setItem(DKEY, JSON.stringify(snapshot())); } catch (e) {} });
   const send = document.getElementById('send');
   const st = document.getElementById('sendstate'), stMsg = document.getElementById('sendmsg');
   const progress = (msg, kind) => { st.hidden = false; st.className = kind || ''; stMsg.textContent = msg; setFoot(); };
@@ -1819,7 +1850,7 @@ ${ATTACH_JS}
   });
   const setFoot = () => { const r = document.documentElement.style; r.setProperty('--foot', document.querySelector('footer').offsetHeight + 'px'); r.setProperty('--head', document.querySelector('header').offsetHeight + 'px'); };
   setFoot(); window.addEventListener('resize', setFoot);
-  document.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !send.disabled) { e.preventDefault(); send.click(); } });
+  document.addEventListener('keydown', (e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && !send.disabled && !CTX.readonly) { e.preventDefault(); send.click(); } });
   document.getElementById('cancel').addEventListener('click', () => window.sessionForm.cancel());
   // '작업 취소': 이 작업이 필요 없었을 때, 세션에 취소를 전달해 진행 중이던 작업을 멈추게 한다
   const cw = document.getElementById('cancelwork');
@@ -1879,6 +1910,41 @@ function sessionTranscriptFile(provider, sessionId, cwd) {
   const rows = cwd ? listSessionsForCwd(cwd) : [];
   return rows.length ? path.join(projectDir(cwd), rows[0].sessionId + '.jsonl') : null;
 }
+// 폼 응답으로 시작한 턴 → 그때 답한 폼(공용 폴더 done/)을 찾아 formId를 단다(보고 요청 칸 '보낸 폼 보기', 2026-11 사용자 요청).
+// 답 파일(<id>.answer.json)은 세션에 전달한 직후 쓰이므로 그 턴의 요청 시각과 가까운 것 중 같은 세션의 폼. done/ 목록은 폴더 mtime이 같으면 다시 읽지 않는다
+const FORM_ANSWER_RE = /^아래는 사용자가 입력 폼에 채워 보낸 응답입니다\./;
+let doneIndex = { mtimeMs: -1, rows: [] };
+function doneForms() {
+  const dir = path.join(formsDir(), 'done');
+  let st; try { st = fs.statSync(dir); } catch { return []; }
+  if (st.mtimeMs === doneIndex.mtimeMs) return doneIndex.rows;
+  const rows = [];
+  try { for (const n of fs.readdirSync(dir)) { if (!n.endsWith('.answer.json')) continue; try { rows.push({ id: n.slice(0, -12), at: fs.statSync(path.join(dir, n)).mtimeMs }); } catch {} } } catch {}
+  doneIndex = { mtimeMs: st.mtimeMs, rows }; return rows;
+}
+function readDoneForm(id) {
+  if (!/^[^/\\.][^/\\]*$/.test(id || '') || id.includes('..')) return null;
+  try { return JSON.parse(fs.readFileSync(path.join(formsDir(), 'done', id + '.json'), 'utf8')); } catch { return null; }
+}
+function annotateFormTurns(turns, sessionId) {
+  if (!sessionId) return turns;
+  const rows = turns.some(t => t.askMs && FORM_ANSWER_RE.test(t.prompt || '')) ? doneForms() : [];
+  for (const t of turns) {
+    if (!t.askMs || !FORM_ANSWER_RE.test(t.prompt || '')) continue;
+    const near = rows.filter(r => Math.abs(r.at - t.askMs) < 120000).sort((a, b) => Math.abs(a.at - t.askMs) - Math.abs(b.at - t.askMs));
+    for (const r of near) { const f = readDoneForm(r.id); if (f && f.sessionId === sessionId) { t.formId = r.id; break; } }
+  }
+  return turns;
+}
+// 답한 폼을 읽기 전용으로(보낸 답을 채우고 입력을 모두 막음) — 세션 창이 폼 자리에 띄운다
+function answeredFormHtmlFile(id) {
+  const form = readDoneForm(id); if (!form) return { ok: false, error: '답한 폼을 찾지 못했어요' };
+  let answers = {}; try { answers = JSON.parse(fs.readFileSync(path.join(formsDir(), 'done', id + '.answer.json'), 'utf8')) || {}; } catch {}
+  let at = null; try { at = fs.statSync(path.join(formsDir(), 'done', id + '.answer.json')).mtimeMs; } catch {}
+  const htmlPath = path.join(app.getPath('userData'), 'answered-form.html');
+  fs.writeFileSync(htmlPath, renderFormHtml(form, { id, readonly: true, answers, answeredAt: at }));
+  return { ok: true, htmlPath, title: form.title || '입력 폼' };
+}
 // 보고 HTML 파일. 아직 답변이 없거나 기록을 못 찾으면 그 사실을 보고 자리에 적는다(세션 창에선 빈 화면 대신)
 const HISTORY_TURNS = 10; // 처음 보여 줄 턴 수(이번 턴 포함), 위로 스크롤하면 10턴씩 더(사용자 선택)
 function reportHtmlFile({ provider, sessionId, cwd, name, pending, pendingSince, draftKey, clearDraft, marks, gotoTs, gotoSaved } = {}) {
@@ -1886,7 +1952,7 @@ function reportHtmlFile({ provider, sessionId, cwd, name, pending, pendingSince,
   try {
     const file = sessionTranscriptFile(provider, sessionId, cwd);
     if (file) {
-      const r = report.readTurns(file, provider, HISTORY_TURNS); more = r.more;
+      const r = report.readTurns(file, provider, HISTORY_TURNS); more = r.more; if (provider !== 'codex') annotateFormTurns(r.turns, sessionId);
       // 보낸 직후(pending)엔 기록의 마지막 턴도 이전 대화다
       // 보낸 글이 벌써 기록에 턴으로 들어왔으면(소켓 주입은 바로 기록된다) 빼고 '기다리는 중' 블록 하나로만 — 안 빼면 같은 요청이 두 블록(2026-11 실측)
       if (pending) { history = r.turns; while (pendingSince && history.length && history[history.length - 1].askMs >= pendingSince - 5000) { history = history.slice(0, -1); dropped++; } } else { history = r.turns.slice(0, -1); rep = r.turns[r.turns.length - 1] || rep; }
@@ -1994,6 +2060,12 @@ ipcMain.handle('report-bang', async (_e, raw, confirmed) => {
   return { ok: true, ran: true, cmd, code: r.code, timedOut: r.timedOut, out: out + (r.cut ? '\n… (출력이 너무 길어 잘랐어요)' : ''), notified: !!(s && s.ok), error: s && !s.ok ? s.error : undefined };
 });
 // 이전 대화 더 불러오기: 화면에 보인 기록 턴 수(shown) 위로 10턴
+// 보고 요청 칸 '보낸 폼 보기' → 세션 창 폼 자리에 읽기 전용 폼
+ipcMain.handle('report-form-view', (_e, id) => {
+  const r = answeredFormHtmlFile(String(id || ''));
+  if (r.ok) sessWin().viewAnswered(r.htmlPath, r.title);
+  return { ok: r.ok, error: r.error };
+});
 ipcMain.handle('report-more', (_e, shown) => {
   const ctx = sessWin().current(); shown = Math.max(0, Math.floor(Number(shown) || 0));
   if (!ctx) return { html: '', count: 0, more: false };
@@ -2001,6 +2073,7 @@ ipcMain.handle('report-more', (_e, shown) => {
     const file = sessionTranscriptFile(ctx.provider, ctx.sessionId, ctx.cwd); if (!file) return { html: '', count: 0, more: false };
     const r = report.readTurns(file, ctx.provider, shown + HISTORY_TURNS);
     const older = r.turns.slice(0, Math.max(0, r.turns.length - shown));
+    if (ctx.provider !== 'codex') annotateFormTurns(older, ctx.sessionId);
     return { html: report.renderTurnsHtml(older, attachDir()), count: older.length, more: r.more };
   } catch { return { html: '', count: 0, more: false }; }
 });
@@ -2045,7 +2118,7 @@ ipcMain.handle('report-close', () => { sessWin().close(); return { ok: true }; }
 ipcMain.on('report-typing', (e, on) => sessWin().setTyping(e.sender, on));
 ipcMain.handle('report-focus', () => { sessWin().focusCurrent(); return { ok: true }; }); // 입력 대기 중 → 그 세션 터미널 창 앞으로(펫 '창 앞으로'와 같은 경로)
 // 폼 화면의 닫기. 방금 보낸 뒤 자동으로 불린 것이면 다음 폼으로 넘어가고, 남은 폼이 없으면 창을 닫는다
-ipcMain.handle('close-form', (_e, opts) => { sessWin().closeFromForm(opts && typeof opts === 'object' ? { auto: !!opts.auto, id: String(opts.id || '') } : {}); return { ok: true }; });
+ipcMain.handle('close-form', (_e, opts) => { sessWin().closeFromForm(opts && typeof opts === 'object' ? { auto: !!opts.auto, back: !!opts.back, id: String(opts.id || '') } : {}); return { ok: true }; });
 
 function formatAnswers(form, answers) {
   const lines = [

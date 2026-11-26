@@ -192,7 +192,7 @@ function renderTop() {
   };
   if (cur.forms.length === 1) tab('입력 폼', sel.kind === 'form', { key: cur.key, kind: 'form', formId: cur.forms[0].id }, '1');
   else for (const f of cur.forms) tab(f.title, sel.kind === 'form' && sel.formId === f.id, { key: cur.key, kind: 'form', formId: f.id });
-  tab('최종 보고', sel.kind === 'report', { key: cur.key, kind: 'report' });
+  tab('최종 보고', sel.kind === 'report' || sel.kind === 'answered', { key: cur.key, kind: 'report' }); // answered = 보고에서 연 '보낸 폼'(읽기 전용)
   // 책갈피 목록(2026-11 사용자 요청): 책갈피가 있을 때만. 누르면 단추 아래에 목록 메뉴 → 고르면 그 대화로
   if (data.marks > 0) {
     const b = el('button', 'bmk'); b.type = 'button'; b.title = '책갈피 목록'; b.setAttribute('aria-label', '책갈피 목록 ' + data.marks + '개');

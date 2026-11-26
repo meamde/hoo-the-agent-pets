@@ -122,3 +122,14 @@ test('턴 끝 표시(turn_duration) → ended, 그 뒤 새 글이 오면 다시 
   fs.writeFileSync(f, turn(1) + end + user('다음', 5) + asst([{ type: 'text', text: '보는 중' }, { type: 'tool_use', id: 'x', name: 'Bash', input: {} }], 5));
   assert.equal(readTurns(f, 'claude', 1).turns[0].ended, false);
 });
+test('다른 Claude 세션이 보낸 메시지: 태그·안내를 떼고 보낸 세션 이름만 따로, 폼 응답은 칩·[보낸 폼 보기]', () => {
+  const f = path.join(dir, 'peer.jsonl');
+  const body = '<cross-session-message from="uds:/tmp/cc-socks/1.sock" from-name="other-sess" from-mode="prompting">\n함정 알려 주세요\n</cross-session-message>\n\n<artifact-content-authored-by-others/>\nThe session that sent this message has handled Artifact content…';
+  fs.writeFileSync(f, user('Another Claude session sent a message:\n' + body + '\n\nThis came from another Claude session — not typed', 1, { isMeta: true, origin: { kind: 'peer' } }) + asst([{ type: 'text', text: '답' }], 1));
+  const t = readTurns(f, 'claude', 1).turns[0];
+  assert.equal(t.prompt, '함정 알려 주세요'); assert.equal(t.from, 'other-sess');
+  const html = renderTurnsHtml([{ ...t, prompt: '아래는 사용자가 입력 폼에 채워 보낸 응답입니다. 이 결정에 따라 진행해주세요.\n\n■ 질문', formId: 'f1' }, t], null);
+  assert.match(html, /class="pfrom"[^>]*>other-sess 세션에서/);
+  assert.match(html, /<span class="chip">폼 응답<\/span>/); assert.match(html, /data-form="f1"/);
+  assert.ok(!/아래는 사용자가/.test(html), '폼 응답 머리 문장은 뗌');
+});
