@@ -133,3 +133,10 @@ test('다른 Claude 세션이 보낸 메시지: 태그·안내를 떼고 보낸 
   assert.match(html, /<span class="chip">폼 응답<\/span>/); assert.match(html, /data-form="f1"/);
   assert.ok(!/아래는 사용자가/.test(html), '폼 응답 머리 문장은 뗌');
 });
+test('작업 알림·다른 세션 메시지 턴은 data-auto(옛 턴을 보는 중이면 넘어가지 않고 단추만 반짝), 내 채팅은 없음', () => {
+  const html = renderTurnsHtml([{ prompt: '(백그라운드 작업 알림)', task: true, text: 'a', tsMs: 1 }, { prompt: 'x', from: 'other', text: 'b', tsMs: 2 }, { prompt: '내 요청', text: 'c', tsMs: 3 }], null);
+  assert.equal((html.match(/data-auto/g) || []).length, 2);
+  const page = renderReportHtml({ title: 't', prompt: 'p', text: 'a', nonce: 'n', history: [], draftKey: 'k' });
+  for (const m of page.matchAll(/<script[^>]*>([\s\S]*?)<\/script>/g)) new Function(m[1]);
+  assert.match(page, /rlat:/);
+});
