@@ -9,6 +9,8 @@ contextBridge.exposeInMainWorld('report', {
   openFile: (p) => ipcRenderer.invoke('attach-open', p), // 요청 칸의 첨부를 기본 앱으로
   more: (shown) => ipcRenderer.invoke('report-more', shown), // 위로 스크롤 → 이전 대화 10턴 더
   bookmark: (ts, on, shown) => ipcRenderer.invoke('report-bookmark', ts, !!on, shown), // 답변 책갈피 넣기·빼기
+  search: (q) => ipcRenderer.invoke('report-search', q), // 세션 안 전체 검색(요청·답변)
+  searchTurn: (ts) => ipcRenderer.invoke('report-search-turn', ts), // 화면에 못 불러오는 오래된 결과 턴 하나
   copy: (text) => ipcRenderer.send('sess-nav-copy', text), // 고른 글 복사(우클릭 메뉴)
   addMemo: (text) => ipcRenderer.invoke('report-add-memo', text), // 고른 글 → 이 세션 작업 폴더의 새 메모
   close: () => ipcRenderer.invoke('report-close'),

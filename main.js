@@ -2077,6 +2077,26 @@ ipcMain.handle('report-more', (_e, shown) => {
     return { html: report.renderTurnsHtml(older, attachDir()), count: older.length, more: r.more };
   } catch { return { html: '', count: 0, more: false }; }
 });
+// 세션 안 전체 검색(lib/search.js) — 요청·답변 글, 기록 파일 전체(보고 화면이 읽는 최근 64MB 밖도). 색인은 덧붙은 부분만 다시 읽는다
+let _searchIx = null;
+const searchIx = () => (_searchIx || (_searchIx = require('./lib/search').createSearchIndex()));
+ipcMain.handle('report-search', (_e, q) => {
+  const ctx = sessWin().current(); if (!ctx) return { ok: false, error: '어느 세션인지 몰라요' };
+  try {
+    const file = sessionTranscriptFile(ctx.provider, ctx.sessionId, ctx.cwd); if (!file) return { ok: false, error: '대화 기록을 찾지 못했어요' };
+    return { ok: true, ...require('./lib/search').search(searchIx().turnsOf(file, ctx.provider), String(q || '').slice(0, 200)) };
+  } catch (err) { return { ok: false, error: String(err.message || err) }; }
+});
+// 검색 결과 턴이 화면에 불러올 수 있는 범위 밖이면 그 턴만 따로
+ipcMain.handle('report-search-turn', (_e, ts) => {
+  const ctx = sessWin().current(); ts = Number(ts); if (!ctx || !Number.isFinite(ts)) return { ok: false };
+  try {
+    const file = sessionTranscriptFile(ctx.provider, ctx.sessionId, ctx.cwd); if (!file) return { ok: false };
+    const t = searchIx().turnsOf(file, ctx.provider).find(x => x.tsMs === ts); if (!t) return { ok: false };
+    const one = [{ ...t }]; if (ctx.provider !== 'codex') annotateFormTurns(one, ctx.sessionId);
+    return { ok: true, html: report.renderFoundTurnHtml(one[0], attachDir()) };
+  } catch { return { ok: false }; }
+});
 // 답변 책갈피 넣기·빼기 — 넣을 땐 그 턴의 요청·답변 글을 같이 저장(기록에서 못 찾아도 사본으로 보이게, 사용자 선택)
 ipcMain.handle('report-bookmark', (_e, ts, on, shown) => {
   const ctx = sessWin().current(); ts = Number(ts);
