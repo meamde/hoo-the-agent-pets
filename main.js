@@ -1453,7 +1453,7 @@ function renderFormHtml(form, ctx) {
     // http(s) 링크도 먼저 떼어 둔다 → <a>로 복원. 누르면 기본 브라우저로 열린다(세션 창이 창 안 이동을 막고 shell.openExternal)
     const links = []; const stashLink = (label, url) => '\u0002' + (links.push([label, url]) - 1) + '\u0002';
     t = t.replace(/\[([^\]\n]+)\]\((https?:\/\/[^)\s]+)\)/g, (_, label, url) => stashLink(label, url))
-      .replace(/https?:\/\/[^\s<>"'`()\[\]\u0000\u0002]*[^\s<>"'`()\[\]\u0000\u0002.,;:!?]/g, (url) => stashLink(url, url));
+      .replace(/https?:\/\/[A-Za-z0-9\-._~:/?#@!$&*+,;=%]*[A-Za-z0-9\-_~/#=&%+]/g, (url) => stashLink(url, url)); // 주소 글자는 ASCII만 — 한국어 조사가 주소에 붙지 않게
     t = escHtml(t).replace(/\*\*([^*\n]+)\*\*/g, '<b>$1</b>');
     t = t.replace(/(^|[^\w.$&#])((?:[A-Za-z_$][\w$]*)(?:(?:\.|::|#)[A-Za-z_$][\w$]*)*(?:\(\))?(?:=[\w.-]+)?)(?![\w$])/g, (m, pre, id) => {
       const code = /[a-z][A-Z]/.test(id) || /[A-Za-z]_[A-Za-z]/.test(id) || /[A-Za-z]\.[A-Za-z]/.test(id) || /=/.test(id) || /\(\)$/.test(id);

@@ -106,3 +106,13 @@ test('CSS 코드 블록의 작은따옴표가 &#39;로 깨지지 않는다', () 
   assert.ok(!/&#<span/.test(h), h);
   assert.match(h, /<span class="hl-nu">2px<\/span>/);
 });
+
+test('맨 주소도 링크: 답변·요청 칸, 백틱 주소, 한국어 조사·문장부호는 빼고, 코드 블록 안은 그대로', () => {
+  const R = require('../lib/report');
+  const h = R.renderReportHtml({ title: 't', prompt: '확인 https://claude.ai/code/artifact/abc-1에서', text: '주소: https://e.com/x?a=1&b=2. `https://e.com/c` (https://e.com/b)\n\n```\nhttps://in-block.com\n```', tsMs: Date.UTC(2026, 11, 1), nonce: 'n', history: [], draftKey: 'k' });
+  assert.match(h, /<a href="https:\/\/claude\.ai\/code\/artifact\/abc-1" [^>]*>https:\/\/claude\.ai\/code\/artifact\/abc-1<\/a>에서/);
+  assert.match(h, /<a href="https:\/\/e\.com\/x\?a=1&amp;b=2" [^>]*>[^<]*<\/a>\./);
+  assert.match(h, /<a href="https:\/\/e\.com\/c" [^>]*><code>https:\/\/e\.com\/c<\/code><\/a>/);
+  assert.match(h, /<a href="https:\/\/e\.com\/b" [^>]*>https:\/\/e\.com\/b<\/a>\)/);
+  assert.ok(!/href="https:\/\/in-block/.test(h));
+});
