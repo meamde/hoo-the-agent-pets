@@ -116,3 +116,42 @@ test('맨 주소도 링크: 답변·요청 칸, 백틱 주소, 한국어 조사�
   assert.match(h, /<a href="https:\/\/e\.com\/b" [^>]*>https:\/\/e\.com\/b<\/a>\)/);
   assert.ok(!/href="https:\/\/in-block/.test(h));
 });
+
+test('📌로 시작한 중간 글은 접힌 중간 과정 사이에 카드로 — 중간 과정 → 📌 → 중간 과정 → 답변', () => {
+  const { claudeTurnsIn, renderTurnsHtml, isPinText } = require('../lib/report');
+  const L = (o) => JSON.stringify(o);
+  const ts = (s) => '2026-12-08T10:00:' + String(s).padStart(2, '0') + 'Z';
+  const raw = [
+    L({ type: 'user', timestamp: ts(0), message: { role: 'user', content: '배포 준비해 줘' } }),
+    L({ type: 'assistant', timestamp: ts(1), message: { role: 'assistant', content: [{ type: 'text', text: '테스트를 돌립니다.' }, { type: 'tool_use', name: 'Bash', input: { description: '테스트' } }] } }),
+    L({ type: 'user', timestamp: ts(2), message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } }),
+    L({ type: 'assistant', timestamp: ts(3), message: { role: 'assistant', content: [{ type: 'text', text: '📌 직접 실행해 주세요: `./scripts/set-pw.sh`\n- 값은 출력하지 않아요' }, { type: 'tool_use', name: 'Bash', input: { description: '빌드' } }] } }),
+    L({ type: 'user', timestamp: ts(4), message: { role: 'user', content: [{ type: 'tool_result', content: 'ok' }] } }),
+    L({ type: 'assistant', timestamp: ts(5), message: { role: 'assistant', content: [{ type: 'text', text: '다 됐어요.' }] } }),
+  ].join('\n');
+  const t = claudeTurnsIn(raw, true).slice(-1)[0];
+  assert.equal(t.text, '다 됐어요.');
+  const html = renderTurnsHtml([t]);
+  const a = html.indexOf('중간 과정 2개'), p = html.indexOf('class="pin"'), b = html.indexOf('중간 과정 1개'), ans = html.indexOf('class="answer"');
+  assert.ok(a > 0 && p > a && b > p && ans > b, '순서: 중간 과정 → 📌 → 중간 과정 → 답변');
+  assert.match(html, /<code>\.\/scripts\/set-pw\.sh<\/code>/);
+  assert.ok(!/class="pin"[^]*📌 직접/.test(html), '카드 본문에서는 📌 표시를 뗀다');
+  assert.ok(isPinText(' 📌 x') && !isPinText('x 📌'));
+  // 📌 없는 턴은 예전처럼 하나로 접힘
+  const plain = renderTurnsHtml(claudeTurnsIn(raw.replace('📌 ', ''), true).slice(-1));
+  assert.ok(!plain.includes('class="pin"') && plain.includes('중간 과정 4개'));
+});
+
+test('Hoo가 소켓으로 보낸 메시지 끝의 앱 안내는 보고 요청 칸에서 뗀다', () => {
+  const { claudeTurnsIn, HOO_TAIL } = require('../lib/report');
+  const body = 'Another Claude session sent a message:\n화면 고쳐 줘' + HOO_TAIL + '\n\nThis came from another Claude session — not typed by your user.';
+  const raw = [
+    JSON.stringify({ type: 'user', isMeta: true, origin: { kind: 'peer' }, timestamp: '2026-12-09T01:00:00Z', message: { role: 'user', content: body } }),
+    JSON.stringify({ type: 'assistant', timestamp: '2026-12-09T01:00:05Z', message: { role: 'assistant', content: [{ type: 'text', text: '고쳤어요.' }] } }),
+  ].join('\n');
+  const t = claudeTurnsIn(raw, true).slice(-1)[0];
+  assert.equal(t.prompt, '화면 고쳐 줘');
+  assert.match(HOO_TAIL, /사용자가 보냄/);
+  const old = claudeTurnsIn(raw.replace(JSON.stringify(HOO_TAIL).slice(1, -1), '\\n\\n[Hoo 데스크탑 앱이 보낸 메시지 — 옛 문구]'), true).slice(-1)[0];
+  assert.equal(old.prompt, '화면 고쳐 줘');
+});

@@ -146,6 +146,7 @@ FORM_INSTR = '''
 - sessionName: 답을 이 세션 터미널로 정확히 돌려받기 위한 것. 폼을 만들기 전에 ListAgents(또는 /list-agents 첫 줄 "This session: <이름>")로 '네 세션 이름'을 확인해 그 이름을 넣어라. 확인이 안 되면 이 필드는 생략해도 된다(앱이 sessionId로 폴백).
 approve는 승인/거절/수정요청 라디오로 렌더된다. options는 select/radio/checkbox에만 쓴다. 하나의 폼에 여러 항목을 담아도 된다. 모든 선택형 항목에는 앱이 '직접 입력' 선택지와 '첨언' 칸을 자동으로 붙이니 '기타/직접입력' 같은 선택지는 넣지 마라. 응답의 '첨언'은 고른 처리를 따르되 참고하라는 뜻이다.
 가독성: heading은 한 줄로 짧게. detail·proposal은 한 줄에 한 요점만 쓰고 요점마다 줄바꿈으로 나눠라(긴 한 문단 금지). 코드·파일·함수·설정 이름은 \`백틱\`으로 감싸라. 선택지는 짧은 본문 뒤 괄호에 부연을 붙이면 부연이 아래 작은 글씨로 표시된다. 코드 조각·변경 전후(diff)를 보여줄 땐 detail·proposal에 \`\`\`언어 … \`\`\` 코드 블록을 써라(문법 색·diff 줄 색이 입혀진다. 10~20줄 이내로).
+중간에 꼭 볼 내용: 폼과 별개로, 작업 도중 사용자가 꼭 봐야 할 중간 결과나 사용자에게 맡기는 일(직접 실행해야 할 명령, 확인할 주소·값 등)을 중간 글로 쓸 때는 그 글을 📌로 시작하라(앱이 보고 화면에서 접힌 중간 과정 밖으로 꺼내 크게 보여 준다). 단순 진행 안내("테스트 돌립니다" 등)에는 붙이지 마라.
 요약·그림(선택 필드, 적극 사용): 항목마다 "summary"(결론 한 줄)를 넣고 detail은 3~5줄로 줄여라. 흐름·상태 전이·전후 비교는 글 대신 "diagram": [{"label": "현재", "steps": ["요청", {"text": "캐시 확인 안 함", "tone": "bad"}, "느림"]}, {"label": "수정 후", "steps": ["요청", "캐시 확인", {"text": "빠른 응답", "tone": "good"}]}] 로 그려라(tone: bad|good|warn|now, 단계에 "note"로 작은 설명 가능). 여러 대상 비교는 "table": {"columns": [...], "rows": [[...], ...]} 로.'''
 d = os.path.join(home, ".claude", "session-pets-status")
 try:
@@ -979,7 +980,7 @@ function readPeerToken(pid) {
 // 자식 프로세스 시간 상한(넘으면 끊어 close가 오게 — 화면이 '전송 중'에 멈추지 않게)
 function killAfter(child, ms) { const t = setTimeout(() => { try { child.kill('SIGTERM'); } catch {} }, ms); if (t.unref) t.unref(); child.on('close', () => clearTimeout(t)); }
 // 성공 시 resolve(true). 소켓/토큰 없거나 실패면 resolve(false) → 호출측이 relay로 폴백.
-function injectToSocket(pid, sessionId, text) {
+function injectToSocket(pid, sessionId, text, tail = report.HOO_TAIL) {
   return new Promise((resolve) => {
     const sockpath = path.join('/tmp/cc-socks', pid + '.sock');
     if (!fs.existsSync(sockpath)) return resolve(false);
@@ -991,7 +992,7 @@ function injectToSocket(pid, sessionId, text) {
     sock.setTimeout(4000);
     sock.on('connect', () => {
       sock.write(JSON.stringify({ type: 'auth', token }) + '\n');
-      const msg = { msgV: 1, type: 'user', message: { role: 'user', content: text }, priority: 'next' };
+      const msg = { msgV: 1, type: 'user', message: { role: 'user', content: text + tail }, priority: 'next' }; // 끝에 '앱이 보냄·답은 평소 답변으로' 안내
       if (sessionId) msg.session_id = sessionId;
       sock.write(JSON.stringify(msg) + '\n');
       if (sock.end) sock.end();       // half-close (WR shutdown)
@@ -1003,14 +1004,14 @@ function injectToSocket(pid, sessionId, text) {
   });
 }
 // form.sessionId(또는 임의 sessionId)로 살아있는 pid를 찾아 소켓 주입. 성공하면 true.
-async function injectBySessionId(sessionId, text) {
+async function injectBySessionId(sessionId, text, tail) {
   if (!sessionId) return false;
   let procs = [];
   try { procs = await computeProcs(); } catch { return false; }
   const sid = resolveSid(sessionId); // 파킹 전 폼이면 잡으로
   const p = procs.find(x => x.reg && x.reg.sessionId === sid) || procs.find(x => x.sessionId === sid);
   if (!p) return false;
-  return injectToSocket(String(p.pid), sid, text);
+  return injectToSocket(String(p.pid), sid, text, tail);
 }
 
 // ── 실행 중인 세션에 명령 주입 (tty가 열린 터미널 탭을 찾아 타이핑) ──
@@ -1971,7 +1972,7 @@ function liveTurn({ provider, sessionId, cwd } = {}) {
   let st; try { st = fs.statSync(file); } catch { return null; }
   const c = liveTurnCache.get(file); if (c && c.mtimeMs === st.mtimeMs && c.size === st.size) return c.v;
   let v = null;
-  try { const t = report.readTurns(file, provider, 1).turns.slice(-1)[0]; if (t) v = { askMs: t.askMs || null, ended: !!t.ended, steps: (t.live || []).slice(-200).map(x => ({ k: x.k, t: x.t.length > 400 ? x.t.slice(0, 400) + '…' : x.t, at: x.at || null })) }; } catch {}
+  try { const t = report.readTurns(file, provider, 1).turns.slice(-1)[0]; if (t) v = { askMs: t.askMs || null, ended: !!t.ended, steps: (t.live || []).slice(-200).map(x => x.k === 'say' && report.isPinText(x.t) ? { k: x.k, t: x.t.slice(0, 400), at: x.at || null, pin: true, h: report.pinBodyHtml(x.t) } : ({ k: x.k, t: x.t.length > 400 ? x.t.slice(0, 400) + '…' : x.t, at: x.at || null })) }; } catch {}
   liveTurnCache.set(file, { mtimeMs: st.mtimeMs, size: st.size, v });
   if (liveTurnCache.size > 20) liveTurnCache.delete(liveTurnCache.keys().next().value);
   return v;
@@ -2054,7 +2055,7 @@ ipcMain.handle('report-bang', async (_e, raw, confirmed) => {
   if (!ctx.cwd || !fs.existsSync(ctx.cwd)) return { ok: false, error: '작업 폴더를 찾지 못했어요' };
   const r = await bang.run(cmd, { cwd: ctx.cwd });
   const note = bang.sessionNote(cmd, r);
-  let s; try { s = await sendToSession({ ...ctx, text: note }); } catch (err) { s = { ok: false, error: String(err.message || err) }; }
+  let s; try { s = await sendToSession({ ...ctx, text: note, appNote: true }); } catch (err) { s = { ok: false, error: String(err.message || err) }; }
   // markSent는 안 부른다 — 부르면 화면을 바로 다시 그려 방금 보여 준 실행 결과가 사라진다(세션이 답하면 평소처럼 새 보고로 갱신)
   const out = r.out.length > 20000 ? '… (앞부분 생략)\n' + r.out.slice(-20000) : r.out;
   return { ok: true, ran: true, cmd, code: r.code, timedOut: r.timedOut, out: out + (r.cut ? '\n… (출력이 너무 길어 잘랐어요)' : ''), notified: !!(s && s.ok), error: s && !s.ok ? s.error : undefined };
@@ -2329,11 +2330,11 @@ async function submitForm(id, answers, cancel) {
 
 // 패널 "메시지 보내기": tty 주입(iTerm/Terminal 전용) 대신 크로스세션 메시징으로 아무 세션에나 전달(Warp 포함)
 ipcMain.handle('send-to-session', (_e, args) => sendToSession(args));
-async function sendToSession({ cwd, sessionId, text, provider }) {
+async function sendToSession({ cwd, sessionId, text, provider, appNote }) {
   if (provider === 'codex') { try { return await codex.send(sessionId, text); } catch (err) { return { ok: false, error: err.message }; } }
   if (!text || !String(text).trim()) return { ok: false, error: '보낼 내용이 없어요' };
   // ⭐ 0순위: 소켓 직접 주입 (<1초). 펫이 넘긴 sessionId로 살아있는 pid 찾아 주입.
-  if (sessionId && await injectBySessionId(sessionId, text)) return { ok: true, mode: 'socket' };
+  if (sessionId && await injectBySessionId(sessionId, text, appNote ? report.HOO_APP_TAIL : undefined)) return { ok: true, mode: 'socket' };
   // 폴백: claude -p relay — 대상을 cwd로만 고르므로, 같은 폴더에 세션이 여럿이면 엉뚱한 세션에 갈 수 있어 보내지 않는다
   if (sessionId) {
     let same = []; try { same = (await computeProcs()).filter(p => p.cwd === cwd); } catch {}
