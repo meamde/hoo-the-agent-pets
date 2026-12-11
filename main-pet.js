@@ -108,7 +108,40 @@ function say(text, ms = 2500) {
     bubbleEl.classList.remove('show');
     // 다른 말풍선(인사·알림)이 업데이트 알림을 덮었으면, 알림 시간이 남은 동안 다시 보여 준다
     if (updateText && text !== updateText && updatePendingUntil > Date.now()) say(updateText, updatePendingUntil - Date.now());
+    else if (updProg) showUpdateProgress(updProg); // 다른 말풍선이 진행 말풍선을 덮었으면 다시
   }, ms);
+}
+// ── 업데이트 진행 말풍선(2026-12, 사용자 요청: 말풍선 안에 진행 막대를 따로 칸으로) ──
+// updProg = { text, pct(null=진행률 모름), left, right, full } — 설치 중에만, 끝나면 null
+let updProg = null, updPrevState = null;
+function showUpdateProgress(p) {
+  updProg = p;
+  let box = bubbleEl.querySelector('.bprog');
+  if (!box || !bubbleEl.classList.contains('show')) { // 새로 띄움(팝 애니메이션은 처음 한 번만, 이후엔 제자리 갱신)
+    say(p.text, 24 * 3600 * 1000);
+    box = document.createElement('div'); box.className = 'bprog';
+    box.innerHTML = '<div class="bprog-bar"><i></i></div><div class="bprog-meta"><span></span><span></span></div>';
+    bubbleEl.appendChild(box);
+  }
+  bubbleEl.querySelector('.btext').textContent = p.text;
+  const bar = box.querySelector('.bprog-bar');
+  bar.classList.toggle('ind', p.pct == null); bar.classList.toggle('full', !!p.full);
+  bar.querySelector('i').style.width = (p.pct == null ? 40 : p.pct) + '%';
+  const [l, r] = box.querySelectorAll('.bprog-meta span'); l.textContent = p.left || ''; r.textContent = p.right || '';
+}
+function endUpdateProgress(text, ms) { updProg = null; say(text, ms); }
+function onUpdateStatus(st) {
+  const prev = updPrevState; updPrevState = st.state;
+  const v = (st.latest && st.latest.version) || '';
+  const mb = (n) => (n / 1048576).toFixed(1);
+  if (st.state === 'downloading') {
+    updatePendingUntil = 0; updateText = null;
+    const pct = st.total ? Math.floor(st.got * 100 / st.total) : null;
+    showUpdateProgress({ text: '⬇️ Hoo ' + v + ' 받는 중', pct, left: mb(st.got || 0) + (st.total ? ' / ' + mb(st.total) : '') + 'MB', right: pct == null ? '' : pct + '%' });
+  } else if (st.state === 'verifying') showUpdateProgress({ text: '🔍 받은 앱을 확인하고 있어요', pct: null, left: '서명 · 버전 검사', right: '' });
+  else if (st.state === 'restarting') showUpdateProgress({ text: '✨ 다 됐어요! 다시 시작할게요', pct: 100, full: true, left: '교체 · 재시작', right: '100%' });
+  else if (prev === 'downloading' && st.state === 'available') endUpdateProgress('업데이트를 취소했어요', 2500);
+  else if (st.state === 'error' && (prev === 'downloading' || prev === 'verifying')) endUpdateProgress('😵 업데이트하지 못했어요\n' + (st.error || ''), 6000);
 }
 const notifyQueue = []; let notifying = false;
 function notify(text) { notifyQueue.push(text); if (!notifying) drainNotify(); }
@@ -200,6 +233,7 @@ window.pet.onPetEvent(async (ev) => {
   if (ev.type === 'workarea') { wa = ev.wa; S.ax = clampX(S.ax); if (S.state !== 'drag' && S.state !== 'fall') S.ay = ground(); render(); }
   else if (ev.type === 'say') say(ev.text, ev.ms || 2500);
   else if (ev.type === 'notify') notify(ev.text);
+  else if (ev.type === 'update-status') onUpdateStatus(ev.status || {});
   else if (ev.type === 'update') { updatePendingUntil = Date.now() + 60000; updateText = '🆕 Hoo ' + ev.version + '가 나왔어요\n저를 누르면 설치해요'; say(updateText, 60000); }
   else if (ev.type === 'main-state') { S.working = !!ev.working; S.procBusy = !!ev.procBusy; if (S.state === 'idle') setAnim(S.working ? 'work' : 'idle'); }
   else if (ev.type === 'anim') { if (S.state === 'idle') setAnim(ev.name); }

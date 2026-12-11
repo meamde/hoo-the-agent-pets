@@ -64,6 +64,16 @@
   </section>
 
   <section class="tab-body" data-tab="settings">
+    <div class="group-title">업데이트</div>
+    <div class="group" id="upd">
+      <div class="item"><span class="grow"><span id="upd-title">Hoo</span><small id="upd-sub"></small></span><button class="btn small" id="upd-btn">업데이트 확인</button></div>
+      <div class="upd-prog" id="upd-prog" hidden>
+        <div class="upd-bar"><i id="upd-fill"></i></div>
+        <div class="upd-meta"><span id="upd-left"></span><span id="upd-right" class="num"></span></div>
+        <div class="upd-phases"><span data-p="0">다운로드</span><span data-p="1">검사</span><span data-p="2">교체·재시작</span></div>
+      </div>
+      <ul class="upd-notes" id="upd-notes" hidden></ul>
+    </div>
     <div class="group-title">펫 모습</div>
     <div class="group">
       <div class="item"><span class="grow">크기</span><input type="range" id="size-slider" min="72" max="256" value="128"><span id="size-label" class="hint num">128px</span></div>

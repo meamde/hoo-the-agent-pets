@@ -269,6 +269,14 @@
   .spet .sbtext { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } /* 창 위쪽 여유에 맞춰 최대 3줄 */
   .spet .sbubble.big .sbtext { -webkit-line-clamp: 2; }
   #bubble .btext { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; } /* 메인펫: 3줄 */
+  /* 업데이트 진행 말풍선(2026-12): 글 아래에 구분선으로 나눈 진행 막대 칸 */
+  #bubble .bprog { margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(255,255,255,.14); width: 200px; }
+  #bubble .bprog-bar { height: 7px; border-radius: 4px; background: rgba(255,255,255,.14); overflow: hidden; position: relative; }
+  #bubble .bprog-bar i { position: absolute; left: 0; top: 0; bottom: 0; width: 0; background: #d97757; border-radius: 4px; transition: width .2s linear; }
+  #bubble .bprog-bar.ind i { width: 40%; animation: bprog-slide 1.1s ease-in-out infinite; }
+  #bubble .bprog-bar.full i { background: #5cc271; }
+  #bubble .bprog-meta { display: flex; justify-content: space-between; margin-top: 5px; font-size: 11.5px; font-weight: 500; color: rgba(255,255,255,.7); font-variant-numeric: tabular-nums; }
+  @keyframes bprog-slide { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
   .spet .sbubble::after {
     content: ''; position: absolute; top: 100%; left: 50%;
     margin-left: -6px; border: 6px solid transparent; border-top-color: #d97757;

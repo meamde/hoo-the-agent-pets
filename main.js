@@ -94,7 +94,7 @@ function refreshTrayMenu() {
     { type: 'separator' },
     ...(updater && updater.latest
       ? [{ label: '업데이트 설치 (v' + updater.latest.version + ')', click: () => startUpdateInstall() }]
-      : [{ label: '업데이트 확인 (v' + app.getVersion() + ')', click: async () => { const r = updater && await updater.check(); if (!r && petMgr) petMgr.say('지금이 최신 버전이에요 (v' + app.getVersion() + ')', 3000); } }]),
+      : [{ label: '업데이트 확인 (v' + app.getVersion() + ')', click: async () => { const r = updater && await updater.check({ manual: true }); if (!r && petMgr) petMgr.say('지금이 최신 버전이에요 (v' + app.getVersion() + ')', 3000); } }]),
     { label: '종료', click: () => quitWith('tray-menu') },
   ]));
 }
@@ -913,14 +913,15 @@ function initFormDefaultOnce() {
     setFormDefault(true); fs.writeFileSync(flag, new Date().toISOString());
   } catch {}
 }
+// 진행 상황은 updater onStatus → 메인펫 말풍선(진행 막대)·설정 탭이 보여 준다
 async function startUpdateInstall() {
   if (!updater) return { ok: false, error: '업데이트 준비가 안 됐어요' };
-  if (petMgr) petMgr.say('⬇️ 새 버전을 받는 중… 잠시 후 다시 켜져요', 60000);
-  const r = await updater.install();
-  if (!r.ok && petMgr) petMgr.say('업데이트 실패: ' + r.error, 6000);
-  return r;
+  return updater.install();
 }
 ipcMain.handle('install-update', () => startUpdateInstall());
+ipcMain.handle('update-status', () => updater ? updater.status : { state: 'idle', current: app.getVersion() });
+ipcMain.handle('check-update', async () => { if (!updater) return null; await updater.check({ manual: true }); return updater.status; });
+ipcMain.handle('cancel-update', () => !!(updater && updater.cancel()));
 ipcMain.handle('form-default', (_e, value) => { try { return { ok: true, on: value == null ? fs.existsSync(FORM_DEFAULT_FILE()) : setFormDefault(!!value) }; } catch (e) { return { ok: false, error: String(e.message || e) }; } });
 ipcMain.handle('codex-form-mode', (_e, id) => { try { return { ok: true, on: codexHooks.toggle(id) }; } catch (e) { return { ok: false, error: e.message }; } });
 ipcMain.handle('interrupt-session', async (_e, { provider, sessionId, pid }) => {
@@ -2486,7 +2487,11 @@ app.whenReady().then(() => {
   initFormDefaultOnce();
   try { attach.pruneOld(attachDir()); } catch {} // 30일 지난 첨부 정리
   // 자동 업데이트: 앱 시작 때 + 6시간마다 GitHub 최신 릴리스 확인 → 메인펫 알림 → 누르면 설치(사용자 결정)
-  updater = createUpdater({ app, quit: (reason) => quitWith(reason || 'update-install'), onAvailable: (u) => {
+  updater = createUpdater({ app, quit: (reason) => quitWith(reason || 'update-install'), onStatus: (st) => {
+    if (!petMgr) return;
+    for (const w of [petMgr.mainWin, petMgr.panelWin]) if (w && !w.isDestroyed()) w.webContents.send('pet-event', { type: 'update-status', status: st });
+    if (['available', 'latest', 'idle'].includes(st.state)) { try { refreshTrayMenu(); } catch {} }
+  }, onAvailable: (u) => {
     try { refreshTrayMenu(); } catch {}
     if (petMgr && petMgr.mainWin && !petMgr.mainWin.isDestroyed()) petMgr.mainWin.webContents.send('pet-event', { type: 'update', version: u.version });
   } });

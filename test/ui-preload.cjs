@@ -2,16 +2,16 @@
 // 메인 → 렌더러 이벤트(pet-event)는 window.smoke.fire(ev)로 주입한다.
 const { contextBridge } = require('electron');
 const noop = () => {};
-let handler = null; const sent = [];
+const handlers = []; const sent = [];
 const row = (id, provider) => ({ id: provider + ':' + id, provider, sessionId: id, sessionName: provider + ' demo', cwd: '/tmp/shared-project', pid: provider === 'claude' ? 100 : null, cpu: 0, cpusec: 0, etime: '01:00', state: 'working', task: '같은 폴더의 독립된 세션 테스트', hookState: 'working', hookAge: 0, transport: 'desktop', mode: 'working' });
 let rows = [row('11111111-1111-1111-1111-111111111111', 'claude'), row('22222222-2222-2222-2222-222222222222', 'codex'), row('33333333-3333-3333-3333-333333333333', 'codex')];
 let usageOverride = null;
-contextBridge.exposeInMainWorld('smoke', { fire: (ev) => { if (handler) handler(ev); }, sent: () => sent.slice(), setRows: (v) => { rows = v; }, setUsage: (v) => { usageOverride = v; } });
+contextBridge.exposeInMainWorld('smoke', { fire: (ev) => { for (const h of handlers) h(ev); }, sent: () => sent.slice(), setRows: (v) => { rows = v; }, setUsage: (v) => { usageOverride = v; } });
 contextBridge.exposeInMainWorld('pet', {
   setIgnoreMouse: noop, petReady: (id) => sent.push(['ready', id]), petMove: (id, x, y, h) => sent.push(['move', id, x, y, h]), petAlert: (id, info) => sent.push(['alert', id, info]),
   petMenu: (id, items) => sent.push(['menu', id, items]), folderMenu: (id, x, y) => sent.push(['folder-menu', id, x, y]), petAction: (id, a) => sent.push(['action', id, a]), mainPetResize: (w, h) => sent.push(['resize', w, h]),
-  togglePanel: () => sent.push(['toggle-panel']), installUpdate: async () => { sent.push(['install-update']); return { ok: true }; }, hidePanel: noop, panelEvent: (ev) => sent.push(['panel-event', ev]), panelDialog: noop, settingsChanged: (k) => sent.push(['settings', k]),
-  listSessionsView: async () => rows, setDesktopHidden: async () => true, menuPick: noop, menuSize: noop, onPetEvent: (fn) => { handler = fn; },
+  togglePanel: () => sent.push(['toggle-panel']), installUpdate: async () => { sent.push(['install-update']); return { ok: true }; }, updateStatus: async () => ({ state: 'idle', current: '1.1.3', checkedAt: 0 }), checkUpdate: async () => { sent.push(['check-update']); return { state: 'latest', current: '1.1.3', checkedAt: Date.now() }; }, cancelUpdate: async () => { sent.push(['cancel-update']); return true; }, hidePanel: noop, panelEvent: (ev) => sent.push(['panel-event', ev]), panelDialog: noop, settingsChanged: (k) => sent.push(['settings', k]),
+  listSessionsView: async () => rows, setDesktopHidden: async () => true, menuPick: noop, menuSize: noop, onPetEvent: (fn) => { handlers.push(fn); },
   quit: noop, getHome: async () => '/tmp', onRunOutput: noop, onRunDone: noop,
   listSessions: async () => rows, listInjectableTtys: async () => [], listForms: async () => [],
   getUsage: async (force, provider) => usageOverride ? usageOverride : provider === 'codex'

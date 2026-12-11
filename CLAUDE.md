@@ -311,6 +311,7 @@ open "/Applications/Hoo.app"
 - 흐름: GitHub `releases/latest`(비로그인 API, 시간당 60회 한도) → 태그 버전 > `app.getVersion()`이고 `Hoo-<ver>-<arch>.zip` 첨부가 있으면 알림(메인펫 말풍선 1분 + 트레이 '업데이트 설치') → 알림 중 메인펫 클릭 또는 트레이로 설치.
 - 설치: zip 다운로드(리다이렉트 추적) → `ditto -x -k` → **번들 식별자 `com.meamde.hoo`·버전·`codesign --verify --deep --strict` 확인** → 앱 종료 뒤 `swap.sh`가 옛 앱을 `~/.Trash/Hoo-old-<ts>.app`으로 옮기고 새 앱을 넣고 `open`(실패하면 옛 앱 복구). DR이 식별자 기준이라 손쉬운 사용 권한 유지.
 - ⚠️ ad-hoc 서명 검사는 **무결성만** 보장하고 작성자는 증명하지 못한다 → 이 저장소에 릴리스를 올릴 수 있는 사람 = 업데이트 배포자. 1.1.1 이하는 zip 이름 규칙(`Hoo-<버전>-<arch>.zip`)으로만 찾고, 이후 버전은 dmg를 우선한다(아래 '배포 = dmg').
+- **설정 탭 확인 단추·진행 표시(2026-12, 사용자 선택)**: `createUpdater({onStatus})`가 상태(`idle|checking|latest|available|downloading|verifying|restarting|error`, 받은 바이트 `got/total`, `latest.notes` = 릴리스 설명 목록 줄 3개 `releaseNotes`)를 알리면 메인이 메인펫·패널에 `update-status` 이벤트로 보낸다. 설정 탭 맨 위 '업데이트' 묶음(`#upd`): [업데이트 확인](`check-update` → `check({manual:true})`, 자동 확인은 조용히) → [지금 설치] → 막대·`MB`·남은 시간·단계(다운로드→검사→교체·재시작). **취소는 다운로드 중에만**(`cancel-update`, 검사·교체 단계는 막음 — 앱이 반쯤 바뀌지 않게). 자동 확인 끄기 스위치는 두지 않기로 함. 메인펫은 **말풍선 안 구분선 아래 칸에 진행 막대**(`showUpdateProgress`, 제자리 갱신, 다른 말풍선이 덮으면 끝난 뒤 복원, HP바와는 따로 — 사용자 요청). UI 스모크 포함.
 - 개발 실행(`app.isPackaged` 거짓)에서는 동작 안 함. 검증: 스크래치에 복사한 Hoo.app을 옛 버전인 척 두고 `bundlePath`·`waitPid`·`relaunch:false` 옵션으로 실제 릴리스를 받아 교체(표시 파일이 사라지는지·새 서명 검사). 테스트 `test/updater.test.cjs`, UI 스모크(알림 말풍선·클릭=설치·다른 말풍선 뒤 복귀).
 
 ### 배포 = dmg (2026-11, 사용자 요청 — 다른 내 프로젝트와 같은 방식)

@@ -245,6 +245,54 @@ if (formDefCheck && window.pet.formDefault) {
 const spotCheck = $('#alert-spotlight'); spotCheck.checked = localStorage.getItem('alertSpotlight') !== '0';
 spotCheck.addEventListener('change', () => { localStorage.setItem('alertSpotlight', spotCheck.checked ? '1' : '0'); window.pet.settingsChanged('alertSpotlight', spotCheck.checked); });
 $('#quit-btn').addEventListener('click', () => window.pet.quit());
+// 업데이트 (2026-12): [업데이트 확인] → 새 버전이면 [지금 설치] → 받는 동안 막대·남은 시간, 다운로드 중에만 [취소]
+const updEl = { title: $('#upd-title'), sub: $('#upd-sub'), btn: $('#upd-btn'), prog: $('#upd-prog'), bar: document.querySelector('#upd-prog .upd-bar'), fill: $('#upd-fill'), left: $('#upd-left'), right: $('#upd-right'), notes: $('#upd-notes') };
+let updSt = null, updRate = null; // updRate = { t, got } 다운로드 시작 기준점(남은 시간 계산)
+const mb = (n) => (n / 1048576).toFixed(1);
+const agoText = (ts) => { if (!ts) return ''; const m = Math.round((Date.now() - ts) / 60000); return m < 1 ? '방금' : m < 60 ? m + '분 전' : Math.round(m / 60) + '시간 전'; };
+function renderUpdate(st) {
+  if (!st || !updEl.btn) return; updSt = st;
+  const L = st.latest || {}, cur = 'Hoo ' + (st.current || '');
+  let title = cur, sub = st.checkedAt ? '마지막 확인: ' + agoText(st.checkedAt) : '앱 시작 때와 6시간마다 확인해요', tone = '', btn = '업데이트 확인', primary = false, busy = false, dis = false, phase = -1;
+  if (st.state === 'checking') { sub = '새 버전을 찾는 중…'; btn = '확인 중'; busy = dis = true; }
+  else if (st.state === 'latest') { sub = '최신 버전이에요'; tone = 'ok'; }
+  else if (st.state === 'available') { title = '새 버전 Hoo ' + L.version; sub = '지금 ' + st.current + (L.size ? ' · ' + mb(L.size) + 'MB' : ''); tone = 'warn'; btn = '지금 설치'; primary = true; }
+  else if (st.state === 'downloading') { title = 'Hoo ' + L.version + ' 받는 중'; sub = '앱은 그대로 쓰셔도 돼요'; btn = '취소'; phase = 0; }
+  else if (st.state === 'verifying') { title = 'Hoo ' + L.version + ' 확인 중'; sub = '번들 식별자 · 버전 · 서명 검사'; btn = null; phase = 1; }
+  else if (st.state === 'restarting') { title = '설치 준비 끝'; sub = '곧 앱이 다시 시작돼요'; tone = 'ok'; btn = null; phase = 2; }
+  else if (st.state === 'error') { title = '업데이트하지 못했어요'; sub = st.error || ''; tone = 'bad'; btn = st.latest ? '다시 시도' : '업데이트 확인'; primary = !!st.latest; }
+  updEl.title.textContent = title; updEl.sub.textContent = sub; updEl.sub.className = tone;
+  updEl.btn.hidden = !btn; if (btn) updEl.btn.textContent = btn;
+  updEl.btn.classList.toggle('primary', primary); updEl.btn.classList.toggle('busy', busy); updEl.btn.disabled = dis;
+  updEl.prog.hidden = phase < 0;
+  if (phase >= 0) {
+    const pct = st.state === 'downloading' ? (st.total ? Math.floor(st.got * 100 / st.total) : 0) : 100;
+    updEl.bar.classList.toggle('ind', st.state === 'verifying' || (st.state === 'downloading' && !st.total));
+    updEl.bar.classList.toggle('full', st.state === 'restarting');
+    updEl.fill.style.width = pct + '%';
+    if (st.state === 'downloading') {
+      if (!updRate || st.got < updRate.got) updRate = { t: Date.now(), got: st.got };
+      const sec = (Date.now() - updRate.t) / 1000, rate = sec > 1 ? (st.got - updRate.got) / sec : 0;
+      const left = rate > 0 && st.total ? Math.max(1, Math.round((st.total - st.got) / rate)) : null;
+      updEl.left.textContent = mb(st.got || 0) + (st.total ? ' / ' + mb(st.total) : '') + 'MB';
+      updEl.right.textContent = (st.total ? pct + '%' : '') + (left ? ' · 약 ' + (left >= 60 ? Math.ceil(left / 60) + '분' : left + '초') + ' 남음' : '');
+    } else { updRate = null; updEl.left.textContent = st.state === 'verifying' ? '잠깐이면 돼요' : '완료'; updEl.right.textContent = st.state === 'verifying' ? '' : '100%'; }
+    updEl.prog.querySelectorAll('.upd-phases span').forEach((s) => { const p = +s.dataset.p; s.className = p < phase || st.state === 'restarting' ? 'done' : p === phase ? 'now' : ''; });
+  }
+  const notes = st.state === 'available' && Array.isArray(L.notes) ? L.notes : [];
+  updEl.notes.hidden = !notes.length; updEl.notes.textContent = '';
+  for (const n of notes) updEl.notes.appendChild(el('li', null, n));
+}
+if (updEl.btn && window.pet.updateStatus) {
+  window.pet.updateStatus().then(renderUpdate).catch(() => {});
+  updEl.btn.addEventListener('click', async () => {
+    const s = (updSt && updSt.state) || 'idle';
+    if (s === 'available' || (s === 'error' && updSt.latest)) window.pet.installUpdate();
+    else if (s === 'downloading') window.pet.cancelUpdate();
+    else { const r = await window.pet.checkUpdate().catch(() => null); if (r) renderUpdate(r); }
+  });
+  window.pet.onPetEvent((ev) => { if (ev.type === 'update-status') renderUpdate(ev.status); if (ev.type === 'shown' && updSt) renderUpdate(updSt); });
+}
 window.pet.getHome().then((home) => { $('#cwd-input').value = home; });
 // 메인이 '펫 우클릭으로 provider 전환' 등을 브로드캐스트하면 반영
 window.pet.onPetEvent((ev) => { if (ev.type === 'settings' && ev.key === 'selectedProvider') { const v = localStorage.getItem('selectedProvider') === 'codex' ? 'codex' : 'claude'; if (v !== selectedProvider) setProvider(v); } if (ev.type === 'hidden') panelVisible = false; if (ev.type === 'shown') { panelVisible = true; lastSig = ''; refreshProcs(); const active = document.querySelector('.tab-body.active'); (active?.querySelector('input[type=text], textarea') || $('#chat-input')).focus(); } });

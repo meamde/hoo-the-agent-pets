@@ -42,6 +42,14 @@ app.whenReady().then(async () => {
     const m2 = await m.js(`(() => { const p = document.getElementById('pet'); p.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true, screenX: 10, screenY: 10 })); document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, screenX: 10, screenY: 10 }));
       return { bubble: document.getElementById('bubble').textContent, install: window.smoke.sent().some(s => s[0] === 'install-update') }; })()`);
     if (!/9\.9\.9/.test(m2.bubble) || !m2.install) throw Error('update notice failed ' + JSON.stringify(m2));
+    // 설치 진행: 말풍선 안 별도 칸에 진행 막대, 제자리 갱신 → 검사(진행률 모름) → 취소면 진행 칸 사라짐
+    const mp = await m.js(`(async () => { const L = { version: '9.9.9' }, f = (st) => window.smoke.fire({ type: 'update-status', status: st }), w = (ms) => new Promise(r => setTimeout(r, ms));
+      f({ state: 'downloading', got: 0, total: 1048576 * 10, latest: L }); await w(100); f({ state: 'downloading', got: 1048576 * 4, total: 1048576 * 10, latest: L }); await w(100);
+      const b = document.getElementById('bubble'), d = { text: b.querySelector('.btext').textContent, width: b.querySelector('.bprog-bar i').style.width, meta: b.querySelector('.bprog-meta').textContent };
+      f({ state: 'verifying', latest: L }); await w(50); const ind = b.querySelector('.bprog-bar').classList.contains('ind');
+      f({ state: 'downloading', got: 1, total: 10, latest: L }); f({ state: 'available', latest: L }); await w(50);
+      return { ...d, ind, cancelled: !b.querySelector('.bprog') && /취소/.test(b.textContent) }; })()`);
+    if (!/받는 중/.test(mp.text) || mp.width !== '40%' || !/4\.0 \/ 10\.0MB/.test(mp.meta) || !mp.ind || !mp.cancelled) throw Error('update progress bubble failed ' + JSON.stringify(mp));
     // 사용량 초기화 연출: 직전 기록(97%)보다 크게 줄면(42%) 기 모으기 + 말풍선
     const m3 = await m.js(`(async () => { localStorage.setItem('usageLast:claude:session', JSON.stringify({ pct: 97 })); localStorage.setItem('usageLast:claude:week', JSON.stringify({ pct: 27 }));
       await refreshUsage(true); const charging = document.getElementById('pet').classList.contains('charging'), dots = document.querySelectorAll('.charge-dot').length;
@@ -70,6 +78,13 @@ app.whenReady().then(async () => {
     await pn.js(`setProvider('codex'); document.querySelector('.tab[data-tab="usage"]').click()`); await sleep(400);
     const pn2 = await pn.js(`({ gauges: document.querySelectorAll('.ugauge').length, caption: document.getElementById('usage-caption').textContent })`);
     if (pn2.gauges < 1 || !/Codex/.test(pn2.caption)) throw Error('panel usage failed ' + JSON.stringify(pn2));
+    // 설정 탭 업데이트: [업데이트 확인] → 최신, 다운로드 상태면 막대·[취소]
+    const pu = await pn.js(`(async () => { document.querySelector('.tab[data-tab=settings]').click(); await new Promise(r => setTimeout(r, 100)); document.getElementById('upd-btn').click(); await new Promise(r => setTimeout(r, 150));
+      const latest = document.getElementById('upd-sub').textContent;
+      window.smoke.fire({ type: 'update-status', status: { state: 'downloading', current: '1.1.3', got: 5242880, total: 10485760, latest: { version: '9.9.9' } } }); await new Promise(r => setTimeout(r, 50));
+      const r = { latest, btn: document.getElementById('upd-btn').textContent, prog: !document.getElementById('upd-prog').hidden, fill: document.getElementById('upd-fill').style.width, now: document.querySelector('.upd-phases .now')?.textContent };
+      document.getElementById('upd-btn').click(); await new Promise(r => setTimeout(r, 50)); r.cancel = window.smoke.sent().some(s => s[0] === 'cancel-update'); return r; })()`);
+    if (!/최신/.test(pu.latest) || pu.btn !== '취소' || !pu.prog || pu.fill !== '50%' || pu.now !== '다운로드' || !pu.cancel) throw Error('panel update section failed ' + JSON.stringify(pu));
     if (pn.errors.length) throw Error('panel console errors: ' + pn.errors.join(' | '));
     console.log('UI_PASS', JSON.stringify({ upd: true, s1, s2, s3, s4, sNav, m1, pn1, pn2 }));
     app.exit(0);
